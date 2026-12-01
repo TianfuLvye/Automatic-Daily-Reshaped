@@ -1,4 +1,4 @@
-# Automatic Daily 参考实现
+# Automatic Daily
 
 Automatic Daily 是一条自动化日报流水线。它使用 RSS、公开 API 及允许自动访问的信息源，经过筛选、抽取、排序与排版，生成适合日常阅读的多栏报纸 PDF。报纸的版式参考了传统英式大报的板式。
 

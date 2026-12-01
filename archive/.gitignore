@@ -1,0 +1,15 @@
+# 本地密钥、订阅和运行数据继续只保存在本机。
+/.env
+/.env.*
+!/.env.example
+/config/wechat.yaml
+/config/overlay.yaml
+/config/golden.jsonl
+/data/
+/tmp/
+/render/sections/*.md
+!/render/sections/.gitkeep
+/manifest.json
+__pycache__/
+*.py[cod]
+.DS_Store
