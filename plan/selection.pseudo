@@ -1,0 +1,67 @@
+# selection/ 给文章评分，选择本期稿件，再安排到各个栏目。
+# 代码分到 candidates.py、taste.py、assessment.py、events.py、sections.py、feedback.py。
+# 当前 pipeline/ 中训练兴趣模型、评分、合并相似报道和安排栏目的代码移到这里。
+
+record Candidate:
+    article: ArticleVersion
+    heat_record: SourceRecord | None
+    subscription_id: SubscriptionId
+
+record TasteModel:
+    id: ModelId
+    training_digest: Digest
+    algorithm_version: str
+    vectorizer_file: Path
+    reducer_file: Path
+    profile_file: Path
+
+record CandidateDecision:
+    version_id: VersionId
+    assessment: Assessment | None
+    event_group: str | None
+    outcome: enum(EXCLUDED, FOLDED, SELECTED, BELOW_LIMIT)
+    reason: str
+
+record SelectionResult:
+    sections: tuple[PlannedSection, ...]
+    decisions: tuple[CandidateDecision, ...]
+    series_advances: tuple[SeriesAdvance, ...]
+
+service TasteService:
+    def train(samples: tuple[ArticleVersion, ...], feedback: tuple[Feedback, ...]) -> TasteModel:
+        # 用 scikit-learn 计算字符 TF-IDF，再通过 SVD 和 KMeans 建立兴趣模型。
+        # 保存模型、训练文章的校验值，以及如何使用文章时间和阅读反馈的参数。
+        return fit_and_save_versioned_taste_model(samples, feedback)
+
+service AssessmentService:
+    def evaluate(candidate: Candidate, model: TasteModel, policy: RankingPolicy, now: UTCDateTime) -> Assessment:
+        # 按配置计算文章与兴趣的接近程度、篇幅、关键词、热度和发布时间各占多少分。
+        # 质量评分按配置使用模型或规则，调用失败就报告错误。
+        return calculate_version_bound_assessment(candidate, model, policy, now)
+
+service SelectionService:
+    def select(
+        candidates: tuple[Candidate, ...],
+        hotlists: tuple[SourceRecord, ...],
+        oral_versions: tuple[ArticleVersion, ...],
+        series_episodes: tuple[SeriesEpisode, ...],
+        model: TasteModel,
+        policy: PublicationPolicy,
+        now: UTCDateTime,
+    ) -> SelectionResult:
+        eligible, exclusions = check_candidate_eligibility(candidates, policy)
+        assessments = assess_and_read_versioned_cache(eligible, model, policy.ranking, now)
+        representatives, folded = group_similar_events(assessments)
+        selected = choose_quality_diversity_and_exploration(representatives, policy)
+        sections = allocate_sections_and_pinned_sources(selected, hotlists, oral_versions, policy)
+        validate_final_counts_references_and_exploration(sections, policy)
+        return build_selection_result(sections, exclusions, folded, assessments, series_episodes)
+
+service FeedbackService:
+    def record(publication_id: PublicationId, entry_id: EntryId, label: enum(USEFUL, USELESS)) -> Feedback:
+        # 通过本期稿件编号找到当时阅读的正文版本，保存反馈，训练模型时再读取。
+        return storage.feedback.save_for_published_story(publication_id, entry_id, label)
+
+# 选稿需要的时间、配置、候选文章和模型都通过参数传入。
+# 正文版本和 evaluator_fingerprint 都相同，才读取已经保存的评审结果。
+# 来源权重按配置作用于指定步骤。同一事件的其他报道保留版本编号，供报纸显示标题和来源。

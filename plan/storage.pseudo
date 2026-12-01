@@ -1,0 +1,86 @@
+# storage/ 负责查询和保存数据库里的数据。
+# 代码分到 database.py、tables.py、sources.py、articles.py、selection.py、publications.py、tasks.py。
+# 用 SQLAlchemy 定义表和查询，用 Alembic 修改表结构。
+
+# tables.py 保存下面这些表。这里列出字段之间的关系，具体数据库类型用 SQLAlchemy 定义。
+table subscriptions: Subscription
+table source_records: SourceRecord
+    unique(subscription_id, external_id, payload_digest)
+table hotlist_snapshots:
+    subscription_id, observed_at, ordered_record_ids
+table articles: Article
+    unique(platform, canonical_identity)
+table article_sources:
+    article_id, record_id
+table article_versions: ArticleVersion
+    unique(article_id, content_digest, processor_version)
+table taste_models: TasteModel
+table assessments: Assessment
+    unique(version_id, taste_model_id, evaluator_fingerprint, scoring_time)
+table feedback: Feedback
+    unique(publication_id, entry_id)
+table edition_plans: EditionPlan
+table build_tasks:
+    task_id, edition_key, state, claim_token, owner_process, started_at, deadline, failure
+    unique_active_task(edition_key)
+table publications: Publication
+    unique(edition_key)
+    unique(task_id)
+table published_entries:
+    publication_id, entry_id, article_id?, version_id?, record_id?, role
+    unique(publication_id, entry_id)
+    unique_article_for_full_story(article_id)
+table series:
+    series_id, subscription_id, last_published_episode_id
+table series_episodes:
+    series_id, episode_id, external_id, version_id, position
+table deliveries: Delivery
+table delivery_attempts:
+    delivery_id, attempt_number, message_id, state, receipt, started_at, finished_at
+table legacy_identifiers:
+    old_content_hash, article_id, version_id
+
+# 用 scoring_time 计算文章发布多久，并据此降低分数。
+# 质量评审结果按正文版本和评审配置保存，重复评审前先查询已有结果。
+# 栏目里的文章引用保存 target_entry_id；数据库另外记录哪些热榜短讯已经刊登。
+# 同一期的目录引用和全文指向同一篇文章，刊登全文时记录文章已经使用。
+
+service ArticlesRepository:
+    def save_immutable_version(version: ArticleVersion) -> ArticleVersion: ...
+    def load_candidates_by_exact_versions(versions: tuple[ArticleVersion, ...]) -> tuple[Candidate, ...]: ...
+    def find_by_record(record_id: RecordId) -> Article | None: ...
+
+service TasksRepository:
+    def claim_build(request: BuildRequest, config: PublicConfigSnapshot, now: UTCDateTime) -> BuildContext:
+        # 在事务里创建任务并记下哪个进程执行。已经有进程执行这期任务时就报错。
+        return insert_task_and_allocate_claim_token(request, config, now)
+
+    def require_current_claim(task_id: TaskId, claim_token: int) -> None: ...
+    def claim_recovery(edition_key: str) -> RecoveryContext: ...
+    def set_state(context: BuildContext, state: BuildState) -> None: ...
+    def record_failure(task_id: TaskId, failure: TaskFailure) -> None: ...
+
+service PublicationRepository:
+    def find_by_edition(edition_key: str) -> Publication | None: ...
+    def find_by_task(task_id: TaskId) -> Publication | None: ...
+    def require_articles_available(plan: EditionPlan) -> None: ...
+    def insert(plan: EditionPlan, manifest: ArtifactManifest, directory: Path) -> Publication: ...
+    def record_actual_entries(publication: Publication, plan: EditionPlan, layout: LayoutReport) -> None: ...
+
+service SeriesRepository:
+    def advance_checked(advances: tuple[SeriesAdvance, ...]) -> None:
+        # 检查上次刊登的节目是否仍是 expected_previous_episode_id。
+        # 对不上就报告错误，本次刊登相关的数据库修改一起撤销。
+        update_positions_with_expected_previous_value(advances)
+
+service Storage:
+    subscriptions, records, hotlists, articles, taste, assessments
+    feedback, plans, tasks, publications, series, deliveries
+
+    def transaction() -> Transaction:
+        # 使用 SQLAlchemy 管理事务。出错后撤销这次事务的修改，再把异常交给调用者。
+        return sqlalchemy_transaction_context()
+
+# 查询结果使用 domain/ 的数据类型，其他目录通过这些数据访问查询结果。
+# 这里还提供采集统计、运行检查、候选文章、历史报纸和阅读反馈的查询方法。
+# 网络请求和排版结束后，再开启短事务保存结果，避免长时间占用数据库。

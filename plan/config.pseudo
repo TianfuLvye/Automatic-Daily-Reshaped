@@ -1,0 +1,79 @@
+# config/ 读取配置，并检查配置有没有写错。
+# 代码和配置分到 models.py、load.py、settings.toml、selection.toml。
+# 用 Pydantic 检查配置，用 pydantic-settings 读取环境变量和 .env。
+
+record SourceRules:
+    include_title_pattern: str | None
+    exclude_title_pattern: str | None
+    subscription_priority: float    # 订阅栏目按来源依次选择文章，这个值决定先选择哪个来源。
+    max_articles_per_edition: int
+
+record RankingWeights:
+    interest: float
+    length_fit: float
+    quality: float
+    keyword: float
+    heat: float
+
+record RankingPolicy:
+    candidate_hours: int
+    coarse_limit: int
+    weights: RankingWeights
+    freshness_half_life_hours: float
+    evaluation_mode: enum(MODEL, RULES)
+    exploration_count: int
+    minimum_score: float
+    minimum_body_chars: int
+    evaluator_fingerprint: Digest
+
+record SectionRule:
+    section: Section
+    max_entries: int
+    pinned_subscription_ids: tuple[SubscriptionId, ...]
+    minimum_body_chars: int
+
+record PublicationPolicy:
+    ranking: RankingPolicy
+    sections: tuple[SectionRule, ...]
+    hotlist_window_hours: int
+    edition_timezone: str
+    template_set: str
+    deadline_seconds: float
+    image_limit_per_story: int
+
+record DeliveryPolicy:
+    enabled: bool
+    recipients: tuple[str, ...]
+    attach_pdf: bool
+    max_attachment_bytes: int
+
+record PublicConfigSnapshot:
+    policy: PublicationPolicy
+    delivery: DeliveryPolicy
+    code_version: str
+    prompt_digests: dict[str, Digest]
+    digest: Digest
+
+record Secrets:
+    llm_api_key: SecretStr | None
+    stt_api_key: SecretStr | None
+    smtp_password: SecretStr | None
+
+record RuntimeConfig:
+    database_url: str
+    data_root: Path
+    work_root: Path                # 中间文件写在项目自己的 tmp/ 目录里。
+    service_urls: dict[str, HttpUrl]
+    publication: PublicConfigSnapshot
+    secrets: Secrets
+
+def load_config(project_root: Path) -> RuntimeConfig:
+    values = read_toml_with_standard_library(project_root)
+    settings = validate_with_pydantic_settings(values, environment, dotenv_file)
+    validate_positive_ranges_and_section_constraints(settings)
+    validate_enabled_services_have_required_credentials(settings)
+    return settings
+
+# 字段名拼错、正则写错、栏目重复，或者指定了不存在的订阅，都要报错。
+# 每期保存 PublicConfigSnapshot，便于查看当时使用的配置。
+# Secrets 只交给需要密钥的客户端。每项配置都要找到实际使用它的代码。

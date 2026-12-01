@@ -1,0 +1,128 @@
+# publication/ 把选好的文章生成一期报纸，检查完成后记录刊登结果。
+# 代码分到 service.py、planning.py、layout.py、export.py、verify.py、recovery.py，模板放进 templates/。
+# 当前 pipeline/edition.py 和 render/ 中生成报纸的代码移到这里。
+
+record BuildRequest:
+    edition_key: str
+    kind: enum(AM, PM)
+    cutoff_at: UTCDateTime
+
+record BuildContext:
+    task_id: TaskId
+    edition_key: str
+    claim_token: int                # 每次接手任务时加一；保存结果时检查，避免旧进程继续写入。
+    cutoff_at: UTCDateTime
+    deadline: UTCDateTime
+    work_directory: Path
+    config: PublicConfigSnapshot
+
+record RenderedEdition:
+    plan: EditionPlan
+    layout: LayoutReport
+    manifest: ArtifactManifest
+    directory: Path
+
+record RecoveryContext:
+    context: BuildContext
+    plan: EditionPlan | None
+    verified_manifest: ArtifactManifest | None
+    artifact_directory: Path | None
+
+service PlanningService:
+    def create(context: BuildContext) -> EditionPlan:
+        prepared = content.prepare_for_edition(context.cutoff_at, processing_context(context))
+        candidates = storage.articles.load_candidates_by_exact_versions(prepared.versions)
+        hotlists = storage.hotlists.new_entries_before(context.cutoff_at, context.config.policy)
+        model = storage.taste.require_active_model()
+        selected = selection.select(candidates, hotlists, prepared.oral_versions, prepared.series_episodes, model, context.config.policy, context.cutoff_at)
+        # 把今日综述和系统说明作为 NoteEntry 保存，这期报纸后续都使用这些文字。
+        plan = create_immutable_plan(context, selected, model)
+        storage.plans.save(plan)
+        return plan
+
+service LayoutAdapter:
+    def render(plan: EditionPlan, assets: tuple[EntryAssets, ...], directory: Path, deadline: UTCDateTime) -> LayoutReport:
+        # 把本期稿件转换成 newspaper-layout 接收的格式。
+        # 测量文字大小、选择模板、拆分长文并安排续篇，生成 HTML。
+        # 记下每页排了哪篇稿件、哪段文字，后面用来检查正文有没有遗漏。
+        return render_with_existing_layout_engine(plan, assets, directory, deadline)
+
+service ExportService:
+    def write(plan: EditionPlan, layout: LayoutReport, directory: Path) -> tuple[Artifact, ...]:
+        # 用同一份出报计划生成 JSON、Markdown 和 HTML，再用 Playwright 生成 PDF。
+        # 记录每份文件的校验值，导出时保留文章来源、评分和稿件编号。
+        return write_all_artifacts_and_digests(plan, layout, directory)
+
+service PublicationVerifier:
+    def verify(plan: EditionPlan, layout: LayoutReport, artifacts: tuple[Artifact, ...]) -> None:
+        require(layout.unassigned_entry_ids is empty)
+        require(all_plan_entries_have_correct_placements(plan, layout))
+        require(all_story_and_note_blocks_have_complete_nonoverlapping_spans(plan, layout))
+        require(reference_entries_point_to_existing_stories(plan))
+        require(required_files_exist_and_match_digests(artifacts))
+        require(exported_scores_versions_and_titles_match_plan(plan, artifacts))
+        # 检查 PDF 页数和正文，全部通过后才保存刊登记录。
+        require(pdf_pages_and_text_match_rendered_content(plan, layout, artifacts))
+
+service PublicationService:
+    def build(request: BuildRequest) -> Publication:
+        existing = storage.publications.find_by_edition(request.edition_key)
+        if existing exists:
+            return existing
+        context = storage.tasks.claim_build(request, config.public_snapshot(), clock.now())
+        # 这期报纸已经有任务在运行时就报错；上次任务中断后，通过 recover 恢复。
+        plan = planning.create(context)
+        storage.tasks.set_state(context, PLANNED)
+        return render_and_publish(context, plan)
+
+    def render_and_publish(context: BuildContext, plan: EditionPlan) -> Publication:
+        assets = images.materialize_for_plan(plan, context.work_directory)
+        storage.tasks.set_state(context, RENDERING)
+        layout = layout_adapter.render(plan, assets, context.work_directory, context.deadline)
+        artifacts = exporter.write(plan, layout, context.work_directory)
+        verifier.verify(plan, layout, artifacts)
+        manifest = create_manifest(context.task_id, plan, layout, artifacts)
+        files.write_manifest(context.work_directory, manifest)
+        files.verify_manifest(context.work_directory, manifest)
+        storage.tasks.set_state(context, VERIFIED)
+        final_directory = files.promote(context.work_directory, context.edition_key, context.task_id)
+        return commit_publication(context, plan, manifest, final_directory)
+
+    def commit_publication(context, plan, manifest, final_directory) -> Publication:
+        with storage.transaction() as tx:
+            tx.tasks.require_current_claim(context.task_id, context.claim_token)
+            existing = tx.publications.find_by_task(context.task_id)
+            if existing exists:
+                return existing
+            tx.publications.require_articles_available(plan)
+            publication = tx.publications.insert(plan, manifest, final_directory)
+            tx.publications.record_actual_entries(publication, plan, manifest.layout)
+            tx.series.advance_checked(plan.series_advances)
+            tx.deliveries.create_pending_for_publication(publication, plan.config.delivery)
+            tx.tasks.set_state(context, PUBLISHED)
+        return publication
+
+    def recover(edition_key: str) -> Publication:
+        # 管理员调用恢复操作后，先确认旧进程已经退出，再取得新的 claim_token。
+        # 记录恢复时间并重新设置执行期限，继续使用原来的出报计划。
+        recovery = storage.tasks.claim_recovery(edition_key)
+        context = recovery.context
+        plan = recovery.plan
+        if plan is absent:
+            plan = planning.create(context)
+            return render_and_publish(context, plan)
+        if recovery.verified_manifest is absent:
+            # 原来没有生成完整文件，就换一个工作目录，按原计划重新生成。
+            return render_and_publish(context, plan)
+        manifest = recovery.verified_manifest
+        directory = recovery.artifact_directory
+        files.verify_manifest(directory, manifest)
+        require(manifest.plan_digest == plan.digest)
+        verifier.verify_saved_result(plan, manifest, directory)
+        # 沿用原 task_id 保存结果；相同任务已经保存过，就返回已有记录。
+        final_directory = files.promote(directory, edition_key, context.task_id)
+        return commit_publication(context, plan, manifest, final_directory)
+
+# 出错时由 interfaces/ 记录失败步骤，再把异常交给调用者。
+# 重新生成 PDF 或导出客户端数据时，读取已保存的计划，另存文件并记录校验值。
+# 已经刊登的计划和原文件继续保留。重新导出时，文章刊登状态和连载进度保持原值。

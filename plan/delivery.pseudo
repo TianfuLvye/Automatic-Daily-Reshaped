@@ -1,0 +1,59 @@
+# delivery/ 发送已经生成的报纸，并记录每个收件人的发送结果。
+# 代码分到 service.py、compose.py、smtp.py。
+# 当前 notify/ 中准备邮件和发送邮件的代码移到这里。
+
+record EmailMessage:
+    message_id: str
+    sender: str
+    recipient: str
+    subject: str
+    text: str
+    html: str
+    attachment_paths: tuple[Path, ...]
+
+enum SendOutcome: ACCEPTED, REJECTED, UNKNOWN
+
+record SendReceipt:
+    outcome: SendOutcome
+    response: str
+    observed_at: UTCDateTime
+
+service EmailComposer:
+    def compose(publication: Publication, delivery: Delivery, policy: DeliveryPolicy) -> EmailMessage:
+        # 根据这期报纸生成邮件正文，检查附件是否存在、大小是否超过限制。
+        # 用 email 标准库构建邮件，使用数据库已经保存的 Message-ID。
+        return build_checked_email(publication, delivery, policy)
+
+service SmtpSender:
+    def send(message: EmailMessage) -> SendReceipt:
+        # 用 smtplib 发送邮件。连接失败或服务器明确拒收时，报告发送失败。
+        # 邮件内容已经发出，却在收到回复之前断开连接时，结果记为 UNKNOWN。
+        return send_with_explicit_acceptance_result(message)
+
+service DeliveryService:
+    def send(delivery_id: DeliveryId) -> Delivery:
+        delivery = storage.deliveries.claim_pending(delivery_id)
+        publication = storage.publications.require_published(delivery.publication_id)
+        plan = storage.plans.get(publication.plan_id)
+        message = composer.compose(publication, delivery, plan.config.delivery)
+        # 先在数据库里记下正在发送，再连接邮件服务器。
+        storage.deliveries.mark_sending(delivery.id)
+        receipt = sender.send(message)
+        if receipt.outcome == ACCEPTED:
+            return storage.deliveries.mark_sent(delivery.id, receipt)
+        if receipt.outcome == REJECTED:
+            raise DeliveryRejected(receipt.response)
+        return storage.deliveries.mark_unknown(delivery.id, receipt)
+
+    def retry_failed(delivery_id: DeliveryId) -> Delivery:
+        # 已经确认发送失败时才重试。保留上次结果，另外记录这次发送。
+        attempt = storage.deliveries.create_attempt_for_failed(delivery_id)
+        return send(attempt.id)
+
+    def reconcile_unknown(delivery_id: DeliveryId, evidence: str, resolution: enum(SENT, FAILED)) -> Delivery:
+        # 查看邮件服务器记录或人工检查结果，记下依据，再确定邮件是否发出。
+        return storage.deliveries.resolve_with_evidence(delivery_id, evidence, resolution)
+
+# SENT 表示 SMTP 服务器已经接受邮件。
+# 程序中断后留下的 SENDING 记录改为 UNKNOWN，并保留原 Message-ID 供查询。
+# 发送代码说明失败原因，任务入口保存错误，再把异常交给调用者。

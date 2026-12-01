@@ -1,0 +1,231 @@
+# domain/ 定义其他目录共用的数据类型。
+# 代码分到 identifiers.py、sources.py、articles.py、selection.py、editions.py、tasks.py。
+# record 表示一组有名称的字段。正文版本、评分和出报计划保存后保持原样。
+# 各种编号都使用 UUID，但文章编号和任务编号等类型要分开，避免传错参数。
+# UTCDateTime 保存带时区的 UTC 时间。SHA-256 校验值用于检查内容有没有变化。
+
+type SubscriptionId, RecordId, ArticleId, VersionId = distinct UUID types
+type AssessmentId, ModelId, PlanId, EntryId = distinct UUID types
+type TaskId, PublicationId, DeliveryId, SeriesId, EpisodeId = distinct UUID types
+type BlockId, AssetId = distinct UUID types
+type Digest = str
+type Markdown = str
+type JsonValue = JSON null | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]
+
+# sources.py 保存内容来自哪个平台、怎样采集，以及属于什么主题。
+enum Platform: WEB, WEIBO, ZHIHU, BILIBILI, DOUYIN, TOUTIAO, THEPAPER, WECHAT, XHS
+enum SourceKind: RSS, HOTLIST, CREATOR, COLLECTION
+enum MaterialKind: ARTICLE, POST, VIDEO, HOTLIST
+
+record Subscription:
+    id: SubscriptionId
+    name: str
+    platform: Platform
+    source_kind: SourceKind
+    address: str                    # 填写 Feed URL、作者编号或合集编号，由对应平台的采集代码检查。
+    topics: tuple[str, ...]
+    interval_minutes: int           # 必须大于零。
+    enabled: bool
+    rules: SourceRules              # 类型在 config.pseudo 中描述。
+
+record SourceRecord:
+    id: RecordId
+    subscription_id: SubscriptionId
+    external_id: str                # 优先填写平台给出的编号；没有编号时，使用整理后的链接。
+    kind: MaterialKind
+    title: str
+    original_url: str | None
+    published_at: UTCDateTime | None
+    fetched_at: UTCDateTime
+    heat: float | None
+    rank: int | None
+    payload: JsonValue              # 保存平台返回的原始内容，后续从中提取正文，出错时也能查看。
+    payload_digest: Digest
+
+# articles.py 给每篇文章固定编号。正文发生变化时，保存一个新的 ArticleVersion。
+record Article:
+    id: ArticleId
+    platform: Platform
+    canonical_identity: str
+    record_ids: tuple[RecordId, ...]
+    current_version_id: VersionId | None
+
+record BodyBlock:
+    id: BlockId
+    markdown: Markdown
+    text: str                      # 用 Markdown 库取得纯文本，后面统计字数、检查排版有没有漏字。
+
+record ImageCandidate:
+    url: str
+    caption: str
+    alt: str
+
+record ArticleVersion:
+    id: VersionId
+    article_id: ArticleId
+    source_record_id: RecordId
+    kind: MaterialKind
+    title: str
+    author: str | None
+    source_name: str
+    original_url: str | None
+    published_at: UTCDateTime | None
+    blocks: tuple[BodyBlock, ...]
+    image_candidates: tuple[ImageCandidate, ...]
+    content_digest: Digest
+    processor_version: str
+    created_at: UTCDateTime
+
+record Asset:
+    id: AssetId
+    relative_path: str
+    digest: Digest
+    width_px: int
+    height_px: int
+    caption: str
+    alt: str
+
+record EntryAssets:
+    entry_id: EntryId
+    assets: tuple[Asset, ...]       # 记录这篇稿件使用哪些图片；其他稿件也可以使用同一张图片。
+
+# selection.py 保存评分，并记下评的是哪个正文版本、使用什么模型和规则。
+record ScoreBreakdown:
+    interest: float
+    length_fit: float
+    quality: float
+    keyword: float
+    heat: float
+    freshness: float
+    total: float
+
+record Assessment:
+    id: AssessmentId
+    version_id: VersionId
+    taste_model_id: ModelId
+    evaluator_fingerprint: Digest
+    scores: ScoreBreakdown
+    reason: str
+    angle: str | None
+    scoring_time: UTCDateTime       # 用这个时间计算新闻已经发布多久；出报时使用 cutoff_at。
+    evaluated_at: UTCDateTime
+
+record Feedback:
+    publication_id: PublicationId
+    entry_id: EntryId
+    version_id: VersionId
+    label: enum(USEFUL, USELESS)
+    recorded_at: UTCDateTime
+
+# editions.py 分别定义全文稿件、热榜短讯、文章引用和报纸说明。
+enum Section: HEADLINE, DEEPREAD, CRITICAL, SUBSCRIPTIONS, HOTLIST, ORAL, LEDE, HEALTH
+enum SectionState: READY, EMPTY
+
+record StoryEntry:
+    id: EntryId
+    section: Section
+    article: ArticleVersion
+    assessment: Assessment | None   # 连载和指定的口播可以直接安排栏目，因此允许没有评分。
+    related_version_ids: tuple[VersionId, ...]
+    selection_reason: str
+
+record HotlistEntry:
+    id: EntryId
+    section: literal(HOTLIST)
+    record: SourceRecord
+    summary: str | None
+
+record ReferenceEntry:
+    id: EntryId
+    section: literal(SUBSCRIPTIONS)
+    target_entry_id: EntryId        # 指向本期已经安排全文的稿件，例如订阅目录里的文章链接。
+
+record NoteEntry:
+    id: EntryId
+    section: enum(LEDE, HEALTH)
+    blocks: tuple[BodyBlock, ...]
+
+type PlannedEntry = StoryEntry | HotlistEntry | ReferenceEntry | NoteEntry
+
+record PlannedSection:
+    section: Section
+    state: SectionState
+    entries: tuple[PlannedEntry, ...]
+
+record SeriesAdvance:
+    series_id: SeriesId
+    episode_id: EpisodeId
+    expected_previous_episode_id: EpisodeId | None
+    entry_id: EntryId               # 这篇稿件完整出现在报纸上后，才更新连载进度。
+
+record EditionPlan:
+    id: PlanId
+    task_id: TaskId
+    edition_key: str                # 例如 2026-12-01-am。
+    cutoff_at: UTCDateTime
+    generated_at: UTCDateTime
+    config: PublicConfigSnapshot
+    taste_model_id: ModelId
+    sections: tuple[PlannedSection, ...]
+    series_advances: tuple[SeriesAdvance, ...]
+    digest: Digest
+
+# 记录每页排了原文的哪些文字。start 包含在内，end 指向最后一个字符后面的位置。
+record BodySpan:
+    entry_id: EntryId
+    block_id: BlockId
+    start: int
+    end: int
+    page: int
+
+record LayoutReport:
+    placed_entry_ids: frozenset[EntryId]
+    unassigned_entry_ids: frozenset[EntryId]
+    body_spans: tuple[BodySpan, ...]
+    assets: tuple[EntryAssets, ...]
+    page_count: int
+
+record Artifact:
+    relative_path: str
+    kind: enum(HTML, PDF, EDITION_JSON, MARKDOWN, LAYOUT_JSON, IMAGE)
+    bytes: int
+    digest: Digest
+
+record ArtifactManifest:
+    task_id: TaskId
+    plan_id: PlanId
+    plan_digest: Digest
+    artifacts: tuple[Artifact, ...]
+    layout: LayoutReport
+
+record Publication:
+    id: PublicationId
+    edition_key: str
+    plan_id: PlanId
+    task_id: TaskId
+    artifact_directory: Path
+    manifest: ArtifactManifest
+    published_at: UTCDateTime
+
+# tasks.py 分开记录出报任务和邮件发送的状态。
+enum BuildState: PREPARING, PLANNED, RENDERING, VERIFIED, PUBLISHED, FAILED
+enum DeliveryState: PENDING, SENDING, SENT, FAILED, UNKNOWN
+
+record TaskFailure:
+    task_id: TaskId
+    stage: str
+    exception_type: str
+    message: str
+    occurred_at: UTCDateTime
+
+record Delivery:
+    id: DeliveryId
+    publication_id: PublicationId
+    recipient: str
+    message_id: str
+    state: DeliveryState
+    failure_message: str | None
+
+# 文章引用要能找到本期对应的全文稿件。评分记录中的 version_id 要与文章版本一致。
+# 全文稿件需要有正文，热榜短讯需要保留来源。
+# TaskFailure 保存错误信息时隐藏密钥。程序入口负责记录异常。

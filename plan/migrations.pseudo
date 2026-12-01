@@ -1,0 +1,55 @@
+# migrations/ 修改数据库结构，把现有项目的数据转换到新结构。
+# Alembic 的文件放进 alembic/，旧数据转换代码分到 legacy.py、verify.py、switch.py。
+# 用格式对应的库读取旧文件，逐项说明旧字段保存到哪里。
+
+record LegacyInputs:
+    database_file: Path
+    config_directory: Path
+    editions_directory: Path
+    collection_file: Path
+    series_directory: Path
+
+record MigrationTarget:
+    database_file: Path
+    artifact_root: Path
+    backup_root: Path
+
+record MigrationReport:
+    subscriptions: int
+    articles: int
+    versions: int
+    feedback_records: int
+    historical_editions: int
+    verified_historical_relations: int
+    unresolved_historical_relations: int
+    series_positions: int
+    content_digests_checked: int
+    validation_errors: tuple[str, ...]
+
+enum HistoricalEvidence: VERIFIED_ARTIFACT, LEGACY_USAGE_ONLY
+
+def migrate_legacy(inputs: LegacyInputs, target: MigrationTarget) -> MigrationReport:
+    # 用 SQLite 的备份接口备份旧数据库，再复制配置和每期报纸的文件。
+    create_consistent_backup(inputs, target.backup_root)
+    create_schema_with_alembic(target.database_file)
+    legacy = read_sqlite_yaml_json_with_format_libraries(inputs)
+    # 保存旧编号与新编号的对应关系，同时保留正文校验值、收藏文章和阅读反馈。
+    identities = import_records_articles_and_versions(legacy)
+    import_subscriptions_collections_and_feedback(legacy, identities)
+    # 用 Mistune 读取旧 Markdown，查看历史报纸文件，记录哪些文章曾经刊登。
+    import_historical_editions(legacy, identities, HistoricalEvidence)
+    import_and_validate_series_positions(legacy, identities)
+    report = verify_counts_content_relations_and_files(inputs, target)
+    require(report.validation_errors is empty)
+    return report
+
+def activate_target(target: MigrationTarget, report: MigrationReport) -> None:
+    require(report.validation_errors is empty)
+    require(old_scheduler_and_writer_processes_are_stopped())
+    # 补上备份后新增的数据，再检查一次，然后一次性更新配置，改用新数据库。
+    import_final_changes_and_revalidate(target)
+    atomic_update_runtime_database_reference(target.database_file)
+
+# 导入时沿用已经保存的编号对应关系，数据库限制重复记录，重复执行后数据保持一致。
+# 新程序启动时检查数据库版本，以及旧数据是否已经转换完成。
+# 历史记录注明依据的是报纸文件还是旧数据库记录，新生成的报纸逐篇检查实际刊登内容。

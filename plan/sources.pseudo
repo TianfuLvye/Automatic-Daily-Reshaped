@@ -1,0 +1,68 @@
+# sources/ 管理订阅，从各个平台取得原始内容。
+# 代码分到 service.py、subscriptions.py、rss.py、hotlists.py、wechat.py、bilibili.py、xhs.py。
+# 当前 collectors/、enrich/bilibili.py 和 console/ 中采集及管理来源的代码移到这里。
+
+record CollectionBatch:
+    subscription_id: SubscriptionId
+    observed_at: UTCDateTime
+    records: tuple[SourceRecord, ...]
+    is_complete_hotlist_snapshot: bool
+
+record CollectionResult:
+    task_id: TaskId
+    new_records: int
+    changed_records: int
+    unchanged_records: int
+
+protocol SourceAdapter:
+    def collect(subscription: Subscription, deadline: UTCDateTime) -> CollectionBatch: ...
+
+service RssAdapter(SourceAdapter):
+    def collect(subscription, deadline) -> CollectionBatch:
+        # 用 httpx 下载 Feed，feedparser 读取其中的文章，保存正文、摘要、图片和时间。
+        return read_rss_as_records(subscription, deadline)
+
+service HotlistAdapter(SourceAdapter):
+    def collect(subscription, deadline) -> CollectionBatch:
+        # 请求 DailyHotApi，取得这次的完整榜单和各条新闻的排名。
+        return read_hotlist_as_records(subscription, deadline)
+
+service CreatorAdapter(SourceAdapter):
+    def collect(subscription, deadline) -> CollectionBatch:
+        # 请求作者或合集的内容列表，记下平台给每个节目的编号。
+        return read_creator_records(subscription, deadline)
+
+service CollectionService:
+    adapters: dict[SourceKind, SourceAdapter]
+    storage: Storage
+
+    def collect(subscription_id: SubscriptionId, deadline: UTCDateTime) -> CollectionResult:
+        subscription = storage.subscriptions.get(subscription_id)
+        require(subscription.enabled)
+        adapter = adapters[subscription.source_kind]
+        batch = adapter.collect(subscription, deadline)
+        validate_batch_identity_and_times(batch)
+        with storage.transaction() as tx:
+            # 订阅、平台内容编号和内容校验值都相同，说明这条记录已经保存过。
+            result = tx.records.save_batch(batch)
+            tx.hotlists.save_snapshot_when_complete(batch)
+        return result
+
+service SubscriptionService:
+    def detect(address: str) -> SubscriptionDraft:
+        # 用标准库读取链接中的平台和编号。公众号名称等信息通过 WeWe 查询。
+        return detect_and_validate_source(address)
+
+    def save(draft: SubscriptionDraft) -> Subscription:
+        # 检查订阅名称、平台、采集方式和筛选规则，再保存到数据库。
+        return storage.subscriptions.save(validate_subscription(draft))
+
+    def import_yaml(path: Path) -> tuple[Subscription, ...]:
+        return save_validated_yaml_with_pyyaml(path)
+
+    def export_yaml(path: Path) -> None:
+        write_subscriptions_with_pyyaml(storage.subscriptions.list_all(), path)
+
+# SubscriptionDraft 填写订阅需要的信息，保存时由数据库分配 SubscriptionId。
+# 正常的空榜单、筛选后没有文章、请求失败，要分别记录结果或报告异常。
+# 每次记录采集时间并保存完整榜单，用前后两次榜单判断哪些新闻刚刚上榜。

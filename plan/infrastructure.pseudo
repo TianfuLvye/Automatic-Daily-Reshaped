@@ -1,0 +1,56 @@
+# infrastructure/ 放请求网页、调用模型和操作文件的代码。
+# 代码分到 http.py、models.py、speech.py、files.py、clock.py、logging.py。
+# 程序入口创建这些对象，程序结束时统一关闭连接和其他资源。
+
+record HttpDocument:
+    requested_url: str
+    final_url: str
+    media_type: str
+    body: bytes
+    fetched_at: UTCDateTime
+
+service HttpGateway:
+    def fetch(url: str, deadline: UTCDateTime) -> HttpDocument:
+        # 用 httpx 发送请求，设置超时，按配置控制同一来源的请求间隔和访问权限。
+        # 请求失败、超过时间或返回了错误的内容类型，都报告异常。
+        return fetch_and_validate_response(url, deadline)
+
+    def canonical_identity(url: str) -> str:
+        # 用 urllib.parse 整理链接，保留协议、端口和用来区分内容的参数。
+        return normalize_by_platform_rules(url)
+
+record ModelRequest:
+    model: str
+    system_prompt: str
+    user_content: str
+    parameters: dict[str, JsonValue]
+
+service ModelGateway:
+    def generate_text(request: ModelRequest, deadline: UTCDateTime) -> str:
+        # 在这里发送模型请求并检查返回内容，结果为空就报错。
+        return validated_model_text(request, deadline)
+
+    def generate_structured[T](request: ModelRequest, schema: type[T], deadline: UTCDateTime) -> T:
+        # 用 JSON 库读取模型返回的内容，再用 Pydantic 检查字段和类型。
+        return parse_and_validate_response(request, schema, deadline)
+
+service SpeechGateway:
+    def transcribe(audio_file: Path, deadline: UTCDateTime) -> str:
+        # 检查音频文件，调用配置中的语音识别服务，再检查返回的文字。
+        return validated_transcript(audio_file, deadline)
+
+service ArtifactFiles:
+    def task_directory(task_id: TaskId) -> Path: ...
+    def write_manifest(directory: Path, manifest: ArtifactManifest) -> None: ...
+    def verify_manifest(directory: Path, manifest: ArtifactManifest) -> None: ...
+    def promote(directory: Path, edition_key: str, task_id: TaskId) -> Path:
+        # 检查目标目录的文件清单，再通过重命名把完整目录移到正式位置。
+        # 两个目录需要在同一文件系统中，这样移动过程可以一次完成。
+        # 相同任务和清单重复执行时返回已有目录，清单有冲突就报错。
+        return checked_atomic_directory_move(directory, edition_key, task_id)
+
+service Clock:
+    def now() -> UTCDateTime: ...
+
+# interfaces/bootstrap.py 创建这些对象，再传给需要使用它们的模块。
+# 程序入口配置日志，记录任务编号、出错步骤和错误内容，并隐藏密钥。
