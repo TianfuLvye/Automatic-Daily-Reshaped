@@ -1,9 +1,5 @@
 # Automatic Daily 参考实现
 
-项目背景与早期设计记录见 [docs/archive/](./docs/archive/)。
-
-设计笔记（每个功能为什么这样实现）见 [`docs/`](./docs/README.md)。
-
 Automatic Daily 是一条自动化日报流水线：优先使用 RSS、公开 API 及允许自动访问的信息源，经过筛选、抽取、排序与排版，生成适合日常阅读的多栏报纸 PDF。版式参考传统英式大报的多栏版式与信息层级；仓库中的 Sample PDF 仅用于展示生成效果，并保留原文来源链接。
 
 ## 部署
@@ -11,8 +7,7 @@ Automatic Daily 是一条自动化日报流水线：优先使用 RSS、公开 AP
 一条命令拉起主程序、DailyHotApi、RSSHub、Redis:
 
 ```bash
-cp .env.example .env          # 已有可跳过;SMTP 见 FISHNET_SMTP_*
-# 若以前用 docker run --name dailyhot 占着 6688: docker rm -f dailyhot
+cp .env.example .env
 docker compose up -d --build
 docker compose logs -f automatic-daily
 ```
@@ -27,41 +22,36 @@ docker compose logs -f automatic-daily
 docker compose -f docker-compose.yml -f docker-compose.wewe-rss.yml up -d
 ```
 
-设计笔记:[docs/9-compose.md](./docs/9-compose.md)。
 
 ## 环境
 
 ```bash
 uv sync
-# 口播转写还需要本机 ffmpeg（yt-dlp 抽音轨）
-# 日常用上面的 compose 全家桶。只想本机跑 CLI、自己起依赖时:
 docker compose up -d dailyhot rsshub redis
-# 知乎等路由需要 Cookie:把 ZHIHU_COOKIES 写进 .env 后,必须重建容器才会读到:
 # docker compose up -d --force-recreate rsshub
-# 公众号（可选）: 见 docs/3-rsshub.md
 # docker compose -f docker-compose.yml -f docker-compose.wewe-rss.yml up -d
 ```
 
 ## 常用命令
 
 ```bash
-uv run main.py collect --only-hotlist       # 只跑热榜
-uv run main.py collect --only-rss           # 只跑订阅
-uv run main.py collect --only-targeted      # 小红书创作者(不进默认 collect)
-uv run main.py collect                      # 热榜 + RSS
-uv run main.py enrich --limit 20            # 正文抽取 + B 站白名单发现（不转写）
-uv run main.py transcript BV19d4y1D7n3      # 口播：音频 → 火山 STT → 改稿
-uv run main.py render --edition am          # 出一期早报(含 PDF)
-uv run main.py pdf --edition 2026-08-26-am  # 只排版已有 digest,不打 used_in
-uv run main.py client                       # 移动端客户端 http://127.0.0.1:8080
-uv run main.py client --export-only         # 只写 edition.json,不启动 Node
-uv run main.py push --dry-run               # 预览邮件,不连 SMTP
-uv run main.py push --edition 2026-09-01-pm # 把一期报纸发到邮箱
-uv run main.py health                       # 系统体检
-uv run main.py serve                        # 常驻调度
-uv run main.py console                      # 本机订阅台 http://127.0.0.1:8787
-uv run main.py golden                       # 拟合收藏夹画像
-uv run main.py ab --kind am                 # 热度 vs 打分对照(不标记 used_in)
+uv run main.py collect --only-hotlist
+uv run main.py collect --only-rss
+uv run main.py collect --only-targeted
+uv run main.py collect
+uv run main.py enrich --limit 20
+uv run main.py transcript BV19d4y1D7n3
+uv run main.py render --edition am
+uv run main.py pdf --edition 2026-08-26-am
+uv run main.py client
+uv run main.py client --export-only
+uv run main.py push --dry-run
+uv run main.py push --edition 2026-09-01-pm
+uv run main.py health
+uv run main.py serve
+uv run main.py console
+uv run main.py golden
+uv run main.py ab --kind am
 uv run main.py feedback --edition DATE-am --n 1 --label 1
 uv run main.py stats
 uv run main.py render --section hotlist
@@ -72,24 +62,22 @@ uv run main.py render --section all
 ## 验收测试
 
 ```bash
-uv run python -m tests.test_all        # 核心单测
-uv run python -m tests.test_hotlist       # 热榜逻辑 + API 连通性
-uv run python -m tests.test_keywords       # 关键词 DSL + keywords.yaml
-uv run python -m tests.test_rss       # RSS / 订阅版面
-uv run python -m tests.test_targeted       # MediaCrawler 隔离 / fixture 入库
-uv run python -m tests.test_extract       # 正文抽取 / 缓存 / 降级
-uv run python -m tests.test_transcript # 口播并节打包 / BV 解析 / 下载头
-uv run python -m tests.test_drip       # 滴灌游标 / 口播栏见报
-uv run python -m tests.test_scheduler       # 调度配置 / 出报隔离 / 体检
-uv run python -m tests.test_ranking       # 黄金集 / 两阶段 / 折叠 / 反馈 / A/B
-uv run python -m tests.test_render       # 期次 → articles.json / 模板加载
-uv run python -m tests.test_notify       # 通道选择 / 邮件组装 / Compose 结构(不连 SMTP)
-uv run python -m tests.test_client     # 移动端 edition.json
+uv run python -m tests.test_all
+uv run python -m tests.test_hotlist
+uv run python -m tests.test_keywords
+uv run python -m tests.test_rss
+uv run python -m tests.test_targeted
+uv run python -m tests.test_extract
+uv run python -m tests.test_transcript
+uv run python -m tests.test_drip
+uv run python -m tests.test_scheduler
+uv run python -m tests.test_ranking
+uv run python -m tests.test_render
+uv run python -m tests.test_notify
+uv run python -m tests.test_client
 
-# 长时间稳定性(验收标准:6 小时无崩溃)
 uv run python -m tests.test_hotlist_endurance --hours 6
 
-# 开发冒烟(~3 分钟)
 uv run python -m tests.test_hotlist_endurance --minutes 3 --interval 60
 ```
 
@@ -118,10 +106,6 @@ uv run python -m tests.test_hotlist_endurance --minutes 3 --interval 60
 | config/keywords.yaml | 2 | ≥5 组关键词（财经/政经/AI） |
 | docker-compose.yml | 采集/调度 | 全家桶:Automatic Daily + DailyHot + RSSHub + Redis |
 | docker-compose.wewe-rss.yml | 3.4 | 可选 WeWe RSS（公众号 → RSS） |
-| docs/adr/002-wechat-mp-strategy.md | 3.4 | 公众号方案 ADR(已接入章北海) |
-| docs/adr/003-mediacrawler-scope.md | 4 | MediaCrawler 只覆盖指定小红书创作者 |
-| docs/adr/001-why-not-trendradar.md | 2 | 不把 TrendRadar 当数据源的 ADR |
-| docs/adr/005-scheduler-runtime.md | 6 | 调度跑在家;残缺出报;Actions 只做心跳 |
 | pipeline/dedup.py | 7 | SimHash + 鸽笼分桶 + 语义聚类 + 事件折叠 |
 | pipeline/score.py | 7 | 多簇兴趣画像、对数正态长度分、探索、MMR |
 | pipeline/embed.py | 7 | 汉字 n-gram TF-IDF,SQLite 存向量 |
@@ -135,15 +119,6 @@ uv run python -m tests.test_hotlist_endurance --minutes 3 --interval 60
 | render/newspaper_templates/ | 8 | **Broadsheet / Newspaper Template** |
 | notify/ | 9.1 | 通道选择 + SMTP(摘要正文,PDF 附件) |
 | Dockerfile / docker-compose.yml | 部署 | 全家桶:Automatic Daily + DailyHot + RSSHub + Redis |
-| docs/adr/006-embed-backend.md | 7 | 不上 chromadb 的理由 |
-| docs/adr/007-newspaper-grid.md | 8 | 旧网格方案（superseded） |
-| docs/adr/009-newspaper-layout-v04.md | 8 | 为什么换成 v0.4 模板拼版 |
-| docs/adr/008-bilibili-transcript-whitelist.md | — | B 站列 BV；合集滴灌进 04 口播栏 |
-| docs/8-render.md | 排版 | 排版设计笔记 |
-| docs/9-notify.md | 推送 | 邮件推送设计笔记 |
-| docs/9-compose.md | 部署 | Compose 全家桶 |
-| docs/adr/010-notify-email.md | 9.1 | 为什么主通道是 SMTP、为什么不内联 A3 HTML |
-| docs/adr/011-compose-runtime.md | 9.2 | 为什么 URL 用环境变量覆盖、数据 bind mount |
 
 ## 仍待实现
 

@@ -1,4 +1,4 @@
-"""把粘贴进来的链接收成一份 Feed 草稿。不写盘、不打网络。"""
+""
 from __future__ import annotations
 
 import re
@@ -28,7 +28,7 @@ _RSSHUB_ZHIHU_ORG = re.compile(
 
 
 class DetectError(ValueError):
-    """粘贴内容认不出来。"""
+    ""
 
 
 @dataclass
@@ -93,7 +93,7 @@ def _normalize_http(raw: str) -> str:
 
 
 def detect_input(raw: str, *, wewe_base: str = "http://127.0.0.1:4000") -> FeedDraft:
-    """识别知乎主页 / 公众号文章 / WeWe feed / 通用 RSS。"""
+    ""
     text = (raw or "").strip()
     if not text:
         raise DetectError("请粘贴知乎主页、公众号文章链接，或 RSS 地址")

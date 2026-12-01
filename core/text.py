@@ -1,4 +1,4 @@
-"""入库 / 出报共用的文本清洗:保留段落、裁知乎尾巴、补全日报标题。"""
+""
 from __future__ import annotations
 
 import re
@@ -24,7 +24,7 @@ _AUTHOR_NEAR_RELATED = re.compile(
 
 
 def html_to_text(html: str, *, single_line: bool = False) -> str:
-    """把 HTML 收成纯文本。块级标签变成段落空行,不把全文压成一行。"""
+    ""
     if not html:
         return ""
     text = unescape(html).replace("\xa0", " ")
@@ -34,7 +34,7 @@ def html_to_text(html: str, *, single_line: bool = False) -> str:
 
 
 def normalize_paragraphs(text: str, *, single_line: bool = False) -> str:
-    """行内空白收拢,段落之间保留一个空行。"""
+    ""
     text = (text or "").replace("\xa0", " ")
     text = _INLINE_WS.sub(" ", text)
     lines = [ln.strip() for ln in text.splitlines()]
@@ -46,7 +46,7 @@ def normalize_paragraphs(text: str, *, single_line: bool = False) -> str:
 
 
 def strip_zhihu_footer(text: str) -> str:
-    """知乎 RSS 文末 author + 相关文章 是推荐栏,从 author 起整段丢掉。"""
+    ""
     if not text:
         return text
     window = text[-1500:] if len(text) > 1500 else text
@@ -58,7 +58,7 @@ def strip_zhihu_footer(text: str) -> str:
 
 
 def is_zhihu_skip_title(title: str) -> bool:
-    """动态时间线上的赞同/关注,不是作者自己写的回答。"""
+    ""
     return bool(_ZHIHU_SKIP_TITLE.search(title or ""))
 
 
@@ -74,7 +74,7 @@ def is_zhihu_activity_item(it) -> bool:
 
 
 def is_zhihu_daily(it) -> bool:
-    """知乎日报早报(机构号 RSS),不是个人答主。"""
+    ""
     collector = getattr(it, "collector", "") or ""
     if "知乎日报" in collector:
         return True
@@ -85,7 +85,7 @@ def is_zhihu_daily(it) -> bool:
 
 
 def expand_zhihu_daily_title(title: str, body: str) -> str:
-    """RSSHub 会把早报标题截成「…」。用正文里的热点条目拼回完整目录。"""
+    ""
     cut = (body or "").find("小李精选")
     region = body[:cut] if cut >= 0 else (body or "")
     heads: list[str] = []
@@ -105,7 +105,7 @@ def expand_zhihu_daily_title(title: str, body: str) -> str:
 
 
 def readable_body(it) -> str:
-    """报纸/打分用的正文。视频没有转写就留空,知乎裁掉文末推荐。"""
+    ""
     kind = getattr(it, "kind", None)
     kind_v = kind.value if hasattr(kind, "value") else kind
     raw = (getattr(it, "content", None) or getattr(it, "summary", None) or "")
@@ -120,24 +120,24 @@ def readable_body(it) -> str:
 
 
 def display_title(it) -> str:
-    """展示用标题。知乎日报固定「今日知乎日报」,目录进 newspaper_body。"""
+    ""
     if is_zhihu_daily(it):
         return "今日知乎日报"
     return html_to_text(getattr(it, "title", "") or "", single_line=True)
 
 
 def char_count(text: str) -> int:
-    """字数:去掉空白后的字符数。"""
+    ""
     return len(re.sub(r"\s+", "", text or ""))
 
 
 def is_title_longer_than_body(it) -> bool:
-    """标题比正文长则当广告。征稿/软广常把整段话写进标题,库里几乎没有正文。"""
+    ""
     return char_count(display_title(it)) > char_count(readable_body(it))
 
 
 def newspaper_body(it) -> str:
-    """出报正文。日报把原来的长目录加粗放在第一段,不改打分用的 readable_body。"""
+    ""
     body = readable_body(it)
     if not is_zhihu_daily(it):
         return body
@@ -150,7 +150,7 @@ def newspaper_body(it) -> str:
 
 
 def item_published_at(it):
-    """出报窗口看刊出时间;没有 published_at 才退到抓取时间。"""
+    ""
     return getattr(it, "published_at", None) or getattr(it, "fetched_at", None)
 
 
@@ -158,7 +158,7 @@ CST = timezone(timedelta(hours=8))
 
 
 def format_dateline(when, *, now: datetime | None = None) -> str:
-    """报纸题下的刊出时间:今天/昨天写到分钟,更早只写年月日。"""
+    ""
     if when is None:
         return ""
     if when.tzinfo is None:

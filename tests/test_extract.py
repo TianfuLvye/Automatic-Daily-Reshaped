@@ -1,4 +1,4 @@
-"""正文抽取验收:本地 20 页语料、质量降级、HTML 缓存、入库回填。"""
+""
 from __future__ import annotations
 
 import tempfile
@@ -18,7 +18,6 @@ from enrich.extract import (
 from tests.fixtures.extract_pages import PAGES
 
 ROOT = Path(__file__).resolve().parent.parent
-DOC = ROOT / "docs" / "5-extract.md"
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -134,7 +133,7 @@ def test_enrich_store_fills_content():
 
 
 def test_weixin_robots_override_only_article_path():
-    """公众号 robots 是 Disallow:/,个人订阅只放行 /s 单篇。"""
+    ""
     url, html, _want = next(p for p in PAGES if "mp.weixin.qq.com/s/" in p[0] and p[2])
     hits = {"page": 0}
 
@@ -261,7 +260,7 @@ def test_wallstreetcn_uses_json_api_not_spa():
 
 
 def test_wallstreetcn_live_short_is_partial():
-    """快讯全文经常 <200 字,这就是完整条目。"""
+    ""
     body = (
         "据贵州茅台，i茅台APP内贵州茅台酒产品的每日投放时段作出优化调整："
         "自8月24日09:00起，在原有20:00、20:09晚间投放时段基础上，"
@@ -651,13 +650,6 @@ def test_materialize_writes_local_jpeg():
     check("下载落盘", len(files) == 1, str(files))
 
 
-def test_docs():
-    check("5-extract doc exists", DOC.exists())
-    text = DOC.read_text(encoding="utf-8")
-    for key in ("trafilatura", "缓存", "robots", "降级", "华尔街见闻", "个人订阅"):
-        check(f"doc mentions {key}", key in text)
-
-
 def main():
     test_quality_score_nav_vs_article()
     test_corpus_success_rate()
@@ -677,7 +669,6 @@ def main():
     test_wallstreetcn_images_from_api()
     test_store_images_column_and_missing_query()
     test_materialize_writes_local_jpeg()
-    test_docs()
     print("All extraction checks passed.")
 
 

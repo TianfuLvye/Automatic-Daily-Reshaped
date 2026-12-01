@@ -1,14 +1,4 @@
-"""热榜验收测试。
-
-覆盖:
-  - 热度/时间戳解析
-  - newly_entered / fast_rising 逻辑(内存 SQLite,不依赖外网)
-  - hotlist.md 渲染
-  - (可选) 对本地 DailyHotApi 的连通性冒烟
-
-长时间连跑请用: python -m tests.test_hotlist_endurance --hours 6
-短冒烟请用:     python -m tests.test_hotlist_endurance --minutes 3
-"""
+""
 from __future__ import annotations
 
 import os
@@ -41,7 +31,7 @@ def check(name: str, cond: bool, extra: str = "") -> None:
 
 # ------------------------------------------------------------------ helpers
 class FakeHotlist(HotlistCollector):
-    """不打网络,按预设 rows 产出。"""
+    ""
 
     def __init__(self, board: str, source: Source, rows: list[dict]):
         super().__init__(board, source, settings=Settings(dailyhot_url="http://fake"))
@@ -98,9 +88,6 @@ t_old = (now - timedelta(hours=10)).isoformat()
 t_mid = (now - timedelta(hours=3)).isoformat()
 t_new = (now - timedelta(minutes=10)).isoformat()
 
-# A 在窗口前就有 → 不算新上榜
-# B 只在窗口内出现 → 新上榜
-# C 窗口内从 40 蹿到 5 → Δr=35
 _seed_snapshots(st, "weibo", [
     (t_old, [("hashA", 1)]),
     (t_mid, [("hashA", 2), ("hashB", 30), ("hashC", 40)]),

@@ -1,4 +1,4 @@
-"""订阅更新。出报用可读正文,不再用「标题+打开链接」表。"""
+""
 from __future__ import annotations
 
 import re
@@ -38,7 +38,7 @@ def _feed_weights(feeds: list[dict] | None = None) -> dict[str, float]:
 
 
 def item_body(it: Item) -> str:
-    """报纸上能印出来的文字:正文优先,否则摘要。视频没有转写则空。"""
+    ""
     return readable_body(it)
 
 
@@ -56,7 +56,7 @@ def _round_robin(
     max_per_collector: int,
     weights: dict[str, float] | None = None,
 ) -> list[Item]:
-    """每个订阅源轮流取,避免一个榜单占满整版。同网内优先有正文的。"""
+    ""
     buckets: dict[str, list[Item]] = defaultdict(list)
     for it in items:
         buckets[it.collector].append(it)
@@ -98,12 +98,7 @@ def collect_subscription_items(
     max_per_collector: int = 5,
     feeds: list[dict] | None = None,
 ) -> list[Item]:
-    """取窗口内 RSS 条目。默认每源最多 5 条、有正文优先、源与源轮询。
-
-    窗口看刊出时间(published_at),不是抓取时间,避免旧稿因未读积压混进今天。
-    视频没有转写,不占订阅版位。知乎赞同/动态、标题排除(广告槽)、
-    标题字数大于正文的征稿/软广也不进报。
-    """
+    ""
     names = collector_names if collector_names is not None else _rss_collector_names(feeds)
     now = datetime.now(timezone.utc)
     cutoff = now - timedelta(hours=window_hours)
@@ -152,7 +147,7 @@ def render_item_md(
     images=None,
     max_images: int | None = None,
 ) -> str:
-    """单篇离线可读稿。链接只作为附注明文,不充当正文。"""
+    ""
     hashes = "#" * heading_level
     kind = it.kind.value if isinstance(it.kind, Kind) else str(it.kind)
     title = display_title(it)
@@ -267,7 +262,7 @@ def render_subscriptions_md(
 
 
 def write_item_files(items: list[Item], dest_dir: Path) -> list[Path]:
-    """把每篇写成独立 md,方便离线打开单个文件。"""
+    ""
     dest_dir.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     for i, it in enumerate(items, start=1):

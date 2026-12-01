@@ -1,7 +1,4 @@
-"""DailyHotApi 热榜采集器。
-
-一个类适配 N 个榜单:board 决定请求路径,source 决定 Item.Source。
-"""
+""
 from __future__ import annotations
 
 import re
@@ -19,7 +16,7 @@ _HEAT_NUM = re.compile(r"([\d.]+)\s*([万亿])?")
 
 
 def _to_float(raw) -> float | None:
-    """把 '123.4万' / 123456 / None 转成 float。"""
+    ""
     if raw is None or raw == "":
         return None
     if isinstance(raw, (int, float)):
@@ -41,17 +38,15 @@ def _to_float(raw) -> float | None:
 
 
 def _parse_ts(raw) -> datetime | None:
-    """接受毫秒/秒时间戳或 ISO 字符串。非法/离谱值返回 None,不炸采集。"""
+    ""
     if raw is None or raw == "":
         return None
     if isinstance(raw, (int, float)):
         ts = float(raw)
-        # 微秒时间戳
         if ts > 1e14:
             ts /= 1e6
-        elif ts > 1e12:  # 毫秒
+        elif ts > 1e12:
             ts /= 1000.0
-        # 拒掉明显离谱的年份(1970–2100)
         if ts < 0 or ts > 4102444800:
             return None
         try:
@@ -75,7 +70,7 @@ def _parse_ts(raw) -> datetime | None:
 
 
 class HotlistCollector(BaseCollector):
-    """一个类适配 N 个榜单 —— 注意这里的抽象层次。"""
+    ""
 
     interval_minutes = 30
 
@@ -89,8 +84,6 @@ class HotlistCollector(BaseCollector):
         self.board = board
         self.source = Source(source) if isinstance(source, str) else source
         self.name = f"hotlist_{board}"
-        # BaseCollector.board 给 run_collector 写 rank_snapshots 用
-        # 与 API board 名保持一致
         self.settings = settings or load_settings()
 
     def collect(self) -> Iterable[Item]:
@@ -118,7 +111,6 @@ class HotlistCollector(BaseCollector):
 
         rows = payload.get("data") or []
         if not rows:
-            # 空结果交给安全壳抬成 EmptyResultError,不要静默 return []
             return
 
         for i, row in enumerate(rows, start=1):

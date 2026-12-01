@@ -1,4 +1,4 @@
-"""产出「今日新上榜 Top 20」Markdown 片段。"""
+""
 from __future__ import annotations
 
 from datetime import datetime, timezone, timedelta
@@ -30,7 +30,7 @@ def collect_newly_entered_items(
     limit: int = 20,
     unused_only: bool = False,
 ) -> list[Item]:
-    """合并多榜 newly_entered,按 heat/rank 粗排取 Top N。"""
+    ""
     seen: set[str] = set()
     items: list[Item] = []
     for board in boards:

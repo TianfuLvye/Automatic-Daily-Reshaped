@@ -1,4 +1,4 @@
-"""黄金集加载、画像拟合、知乎收藏夹追加。"""
+""
 from __future__ import annotations
 
 import json
@@ -128,7 +128,7 @@ def import_zhihu_collections(
     *,
     rsshub_url: str | None = None,
 ) -> list[GoldenDoc]:
-    """经 RSSHub 拉收藏夹。失败不抛,返回已成功的部分。"""
+    ""
     import feedparser
     import httpx
 

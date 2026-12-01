@@ -1,4 +1,4 @@
-"""WeWe RSS 客户端：列源、用文章链接订阅公众号、请 WeWe 去微信拉稿。"""
+""
 from __future__ import annotations
 
 import json
@@ -184,7 +184,7 @@ class WeweClient:
         return self._trpc("feed.add", payload, mutation=True) or payload
 
     def refresh_articles(self, mp_id: str) -> None:
-        """等 WeWe 从微信把这个号的新稿写入本地库。超时放宽：上游可能要几十秒。"""
+        ""
         if not mp_id:
             raise WeweError("缺少公众号 id")
         self._trpc(
@@ -195,7 +195,7 @@ class WeweClient:
         )
 
     def list_feeds(self) -> list[dict]:
-        """优先 GET /feeds/（不必 AUTH_CODE），失败再走 tRPC feed.list。"""
+        ""
         try:
             r = self._client.get("/feeds/", timeout=8.0)
         except httpx.RequestError as e:

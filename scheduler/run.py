@@ -1,13 +1,4 @@
-"""常驻调度。
-
-两种节奏:
-  撒网  热榜 30min / RSS 60min / 定向 6h / 正文抽取 6h
-  收网  07:00 早报 / 19:00 晚报;成功后立刻 push 邮件
-
-jitter + coalesce 是新手最常漏的两个参数:
-  没有 jitter,所有采集器整点齐发,像一次小型 DDoS;
-  没有 coalesce,机器休眠一晚醒来会瞬间补跑几十个任务。
-"""
+""
 from __future__ import annotations
 
 import logging
@@ -28,13 +19,12 @@ from pipeline.edition import produce_edition
 
 log = logging.getLogger("automatic_daily.scheduler")
 
-# 出报 07:00 / 19:00。开刷落在前两小时窗口的前一小时，给顺序拉号留余量。
 WEWE_REFRESH_JITTER_SECONDS = 3600
 WEWE_REFRESH_GAP = (45.0, 90.0)
 
 
 def scheduled_collectors(*, include_targeted: bool = True) -> list[BaseCollector]:
-    """调度器要挂的网:热榜 + RSS + (可选)已启用的定向采集。不含 dummy。"""
+    ""
     return [
         c
         for c in all_collectors(
@@ -48,7 +38,7 @@ def scheduled_collectors(*, include_targeted: bool = True) -> list[BaseCollector
 
 
 def _job_collect(name: str, db_path: Path) -> None:
-    """一张网一次。异常由 run_collector 吞掉,绝不向上抛。"""
+    ""
     store = Store(db_path)
     try:
         c = get_collector(name)
@@ -83,7 +73,7 @@ def _job_enrich(db_path: Path, limit: int) -> None:
 
 
 def wechat_feeds_for_refresh(feeds: list[dict] | None = None) -> list[tuple[str, str]]:
-    """从 load_feeds() 抽出有 MP_WXS_ 的公众号 (name, mp_id)。"""
+    ""
     from console.wewe import mp_id_from_url
     from core.settings import load_feeds
 
@@ -106,7 +96,7 @@ def refresh_wechat_feeds(
     sleep_fn=time.sleep,
     shuffle: bool = True,
 ) -> dict:
-    """请 WeWe 按随机顺序刷公众号。单号失败继续下一个。不碰微信本身。"""
+    ""
     from console.wewe import WeweClient
     from core.settings import load_env_file, load_settings
 
@@ -148,7 +138,7 @@ def _job_wewe_refresh() -> None:
 
 
 def _job_push(edition_dir: Path) -> None:
-    """出报成功后发邮件。SMTP 没配或已发过都跳过;失败不让出报任务崩。"""
+    ""
     from core.settings import load_env_file
     from notify.config import load_notify_config
     from notify.push import push_edition_dir
@@ -195,7 +185,7 @@ def build_scheduler(
     include_targeted: bool = True,
     jitter: int | None = None,
 ) -> BlockingScheduler:
-    """组装调度器,不 start。测试只检查 job 配置。"""
+    ""
     cfg = settings or load_settings()
     db = Path(db_path) if db_path is not None else cfg.db_path
     tz = ZoneInfo(cfg.scheduler_tz)
@@ -285,7 +275,7 @@ def serve(
     db_path: Path | None = None,
     include_targeted: bool = True,
 ) -> int:
-    """阻塞运行。Ctrl-C 退出。"""
+    ""
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",

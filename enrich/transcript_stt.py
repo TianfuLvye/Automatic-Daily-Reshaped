@@ -1,4 +1,4 @@
-"""火山引擎录音文件识别（flash）。不用 Whisper / torch。"""
+""
 from __future__ import annotations
 
 import base64

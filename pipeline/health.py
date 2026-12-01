@@ -1,8 +1,4 @@
-"""系统体检。
-
-出报时扫一遍采集健康度,印在报纸最后一页。写进报纸而不是日志:
-每天读报时顺便完成运维巡检。
-"""
+""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -11,7 +7,6 @@ from datetime import datetime, timezone
 from core.registry import all_collectors
 from core.store import Store
 
-# 产出量低于 7 日日均的这个比例 → 告警(手册:低 80% 以上,即剩余 < 20%)
 VOLUME_DROP_RATIO = 0.20
 VOLUME_BASELINE_MIN = 3.0
 
@@ -83,11 +78,7 @@ def diagnose(
     *,
     expected: list[str] | None = None,
 ) -> HealthReport:
-    """对照预期 collector 名单。
-
-    「24h 没跑过」和「跑过但全失败」要分开:前者常常只是没开 serve,
-    后者才是网破了。
-    """
+    ""
     names = expected
     if names is None:
         names = [
@@ -102,7 +93,6 @@ def diagnose(
         ]
     h24 = {r["collector"]: r for r in store.health(hours=24)}
     h7 = {r["collector"]: r for r in store.health(hours=168)}
-    # 只体检当前配置的网。已下线的源(如曾订阅的每周必看)留在 runs 表里,不再报警。
     seen = set(names)
 
     collectors: list[CollectorHealth] = []

@@ -1,8 +1,4 @@
-"""正文抽取。
-
-按站点走轻量适配器,通用兜底 trafilatura。
-失败(太短 / 像导航)时 content 保持 None,只留标题 + summary。
-"""
+""
 from __future__ import annotations
 
 import hashlib
@@ -35,7 +31,7 @@ _NAV_RE = re.compile(
     r"登录|注册|首页|下载APP|相关推荐|热门评论|版权所有|ICP备|"
     r"隐私政策|关于我们|导航|分享到|点击查看|打开APP"
 )
-_WS_RE = re.compile(r"\s+")  # 仅标题/单行字段使用
+_WS_RE = re.compile(r"\s+")
 _WSCN_ARTICLE_RE = re.compile(
     r"wallstreetcn\.com/(?:member/|premium/)?articles/(\d+)"
 )
@@ -63,10 +59,7 @@ class ExtractResult:
 
 
 def quality_score(text: str) -> float:
-    """0~1。短、导航词密度高、碎行多 → 低分。
-
-    用密度而不是绝对次数:正经文章里偶尔出现「首页」不该直接判死刑。
-    """
+    ""
     body = (text or "").strip()
     if not body:
         return 0.0
@@ -85,7 +78,7 @@ def quality_score(text: str) -> float:
 
 
 def _clean(text: str) -> str:
-    """单行字段(标题)才压空白。正文走 html_to_text / normalize_paragraphs。"""
+    ""
     return _WS_RE.sub(" ", (text or "").replace("\xa0", " ")).strip()
 
 
@@ -120,7 +113,7 @@ def _xpath_body(doc, xpath: str) -> str:
 
 
 def _xpath_text(doc, xpath: str) -> str:
-    """兼容旧名:默认当标题/单行抽。"""
+    ""
     return _xpath_plain(doc, xpath)
 
 
@@ -174,7 +167,7 @@ _ADAPTERS: list[
 
 
 def _override_path_ok(host: str, path: str) -> bool:
-    """个人订阅 override 只放行单篇,不放搜索/热榜问题页。"""
+    ""
     if "weixin.qq.com" in host:
         return path.startswith("/s")
     if host == "zhuanlan.zhihu.com" or host.endswith(".zhuanlan.zhihu.com"):
@@ -185,7 +178,7 @@ def _override_path_ok(host: str, path: str) -> bool:
 
 
 def wallstreetcn_api_url(url: str) -> str | None:
-    """华尔街见闻前端是 JS 壳,正文走他们公开的 JSON API(llms.txt 允许引用)。"""
+    ""
     m = _WSCN_ARTICLE_RE.search(url)
     if m:
         return f"https://api.wallstreetcn.com/apiv1/content/articles/{m.group(1)}?extract=1"
@@ -247,7 +240,6 @@ def _apply_quality(
     if n >= 150 and result.score >= 0.25:
         result.tier = "partial"
         return result
-    # 华尔街见闻快讯全文经常只有一两百字,这就是完整条目,不是抽取失败。
     if accept_short and n >= 80 and result.score >= 0.20:
         result.tier = "partial"
         return result
@@ -257,7 +249,7 @@ def _apply_quality(
 
 
 class PoliteFetcher:
-    """磁盘 HTML 缓存 + 同域间隔 + robots.txt。"""
+    ""
 
     def __init__(
         self,
@@ -360,7 +352,7 @@ class PoliteFetcher:
         referer: str | None = None,
         max_bytes: int = 8 * 1024 * 1024,
     ) -> bytes:
-        """下载图片字节。走同域间隔与 robots,不走 HTML 缓存。"""
+        ""
         cap = min(max_bytes, 8 * 1024 * 1024)
         if not self._robots_ok(url):
             raise PermissionError(f"robots.txt 禁止抓取: {url}")
@@ -385,7 +377,7 @@ class PoliteFetcher:
         raise ValueError(f"not an image: {ctype or url}")
 
     def get_json(self, url: str) -> dict:
-        """同源 JSON(华尔街见闻 API)。走同样的间隔,不走 HTML 缓存。"""
+        ""
         self._wait(urlparse(url).netloc)
         r = self._client.get(
             url,
@@ -426,7 +418,7 @@ def _with_fallback(
     *,
     accept_short: bool = False,
 ) -> ExtractResult:
-    """HTML/API 失败时,用 RSS summary 顶上,避免报纸只剩标题。"""
+    ""
     if result.ok or not fallback_text:
         return result
     fb = normalize_paragraphs(fallback_text)
@@ -451,7 +443,7 @@ def extract(
     settings: Settings | None = None,
     fallback_text: str | None = None,
 ) -> ExtractResult:
-    """按站点路由抽取。传入 html 时不发网络请求。"""
+    ""
     cfg = settings or load_settings()
     min_n = int(min_chars if min_chars is not None else cfg.extract_min_chars)
     result = ExtractResult(url=url)
@@ -553,10 +545,7 @@ def extract(
 
 
 def fallback_text_for_item(item: Item) -> str | None:
-    """抽取失败时顶上的正文:优先已有 content,再退到 summary。
-
-    `summary` 入库时截成 500 字;拿它当 fallback 会把 RSS 全文盖掉。
-    """
+    ""
     content = (item.content or "").strip()
     summary = (item.summary or "").strip()
     if len(content) >= len(summary) and content:
@@ -565,7 +554,7 @@ def fallback_text_for_item(item: Item) -> str | None:
 
 
 def should_replace_content(existing: str | None, incoming: str | None) -> bool:
-    """只允许用更长的正文覆盖。短摘要、登录壳、RSS fallback 都不能回写。"""
+    ""
     new = (incoming or "").strip()
     if not new:
         return False
@@ -573,7 +562,7 @@ def should_replace_content(existing: str | None, incoming: str | None) -> bool:
 
 
 def text_from_rss_payload(payload: dict | None) -> str:
-    """从 feedparser 原始字段里取出最长的一段纯文本。"""
+    ""
     if not payload:
         return ""
     blobs: list[str] = []
@@ -597,7 +586,7 @@ def text_from_rss_payload(payload: dict | None) -> str:
 
 
 def _is_sliced_summary_stub(content: str | None, summary: str | None) -> bool:
-    """展示用 summary 截在 500 字;正文若就是这段摘要,就是被占住了。"""
+    ""
     c = (content or "").strip()
     s = (summary or "").strip()
     if not c:
@@ -610,7 +599,7 @@ def _is_sliced_summary_stub(content: str | None, summary: str | None) -> bool:
 
 
 def restore_truncated_rss_content(store: Store) -> int:
-    """content 被 500 字 summary 占住时,从 raw_payloads 把更长的 RSS 正文捞回来。"""
+    ""
     rows = store._conn.execute(
         "SELECT i.content_hash, i.content, i.summary, r.payload "
         "FROM items i JOIN raw_payloads r USING (content_hash)"
@@ -637,10 +626,7 @@ def fill_item_content(
     min_chars: int | None = None,
     settings: Settings | None = None,
 ) -> ExtractResult:
-    """抽取并回填 Item.content。质量不够则保持 None(降级为标题+summary)。
-
-    已有更长正文时不覆盖;失败 fallback 用 content 而不是截断过的 summary。
-    """
+    ""
     result = extract(
         item.url,
         fetcher=fetcher,
@@ -665,7 +651,7 @@ def enrich_store(
     fetcher: PoliteFetcher | None = None,
     settings: Settings | None = None,
 ) -> dict:
-    """把库里缺正文的条目抽一遍,回填 content。"""
+    ""
     cfg = settings or load_settings()
     own = fetcher is None
     fetcher = fetcher or PoliteFetcher(

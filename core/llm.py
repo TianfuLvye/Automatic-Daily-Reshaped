@@ -1,4 +1,4 @@
-"""LLM 环境变量。文本任务用 Flash，识图用 Visual。"""
+""
 from __future__ import annotations
 
 import os
@@ -32,12 +32,12 @@ def _first_model(*names: str) -> str:
 
 
 def llm_flash_model() -> str:
-    """评委、综述、口播改稿等纯文本。"""
+    ""
     return _first_model("FISHNET_LLM_FLASH_MODEL", "FISHNET_LLM_MODEL")
 
 
 def llm_visual_model() -> str:
-    """配图挑选等需要识图能力的调用。"""
+    ""
     return _first_model("FISHNET_LLM_VISUAL_MODEL", "FISHNET_LLM_MODEL")
 
 
@@ -58,7 +58,7 @@ def chat_completions(
     thinking: bool | None = None,
     max_tokens: int | None = None,
 ) -> str:
-    """Flash 文本补全。thinking 为 True/False 时写入 DeepSeek 思考开关；None 则不传该字段。"""
+    ""
     key = llm_api_key()
     if not key:
         raise RuntimeError("FISHNET_LLM_API_KEY missing")

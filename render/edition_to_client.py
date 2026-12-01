@@ -1,9 +1,4 @@
-"""把一期目录转成移动端 edition.json。
-
-articles.json 是 A3 打印契约。客户端另吃一套扁平字段:
-section / summary / source_name / original_url / reading_minutes。
-热榜在打印端是一整页目录,客户端拆成单条卡片。
-"""
+""
 from __future__ import annotations
 
 import json

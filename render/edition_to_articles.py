@@ -1,4 +1,4 @@
-"""把一期目录转成 newspaper-layout v0.4 的 articles.json。"""
+""
 from __future__ import annotations
 
 import json
@@ -140,7 +140,7 @@ def _ranking_score(art: Article, ranking: dict[str, float]) -> float:
 
 
 def _resolve_body(art: Article, item_bodies: list[tuple[str, str, str]]) -> tuple[str, str]:
-    """订阅稿优先用 items/*.md;其它栏有同名 item 也用它,否则用解析后的正文。"""
+    ""
     if art.section in {"lede", "health"} or art.role == "index":
         return art.body.strip(), art.source
     match = _match_item(art.title, item_bodies)

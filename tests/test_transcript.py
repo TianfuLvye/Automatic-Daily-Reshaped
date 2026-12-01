@@ -1,4 +1,4 @@
-"""口播转写：并节打包、BV 解析、下载头、入库回写。不访问外网。"""
+""
 from __future__ import annotations
 
 import tempfile

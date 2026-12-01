@@ -1,4 +1,4 @@
-"""读写 overlay.yaml / wechat.yaml。不碰 sources.yaml 正文。"""
+""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -19,17 +19,9 @@ from core.settings import (
 
 EDITABLE = ("url", "source", "kind", "weight", "title_regex", "interval_minutes")
 
-OVERLAY_HEADER = """# 订阅控制台 overlay（由 `uv run main.py console` 写入）
-#
-# feeds: 新加的知乎 / 通用 RSS
-# replacements: 覆盖 sources.yaml 里同名源的字段
-# disabled: 隐藏内置源（不改 sources.yaml）
-"""
+OVERLAY_HEADER = ""
 
-WECHAT_HEADER = """# 微信公众号订阅（由 `uv run main.py console` 写入）
-#
-# 前置: WeWe RSS 已登录微信读书。也可手改本文件。
-"""
+WECHAT_HEADER = ""
 
 
 class FeedStoreError(ValueError):
@@ -185,7 +177,7 @@ class FeedStore:
         )
 
     def catalog(self) -> list[FeedView]:
-        """含停用的内置源，方便在控制台里重新打开。"""
+        ""
         builtin = self._builtin_feeds()
         overlay = self._overlay()
         wechat = self._wechat_feeds()

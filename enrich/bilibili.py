@@ -1,4 +1,4 @@
-"""B 站白名单：列出 UP 最近投稿和合集全量 BV。不下载、不转写。"""
+""
 from __future__ import annotations
 
 import json
@@ -323,7 +323,7 @@ def enrich_bilibili(
     catalog_dir: Path | None = None,
     targets: list[BiliTarget] | None = None,
 ) -> dict:
-    """列出白名单视频并入库。失败隔离到单个 target。"""
+    ""
     cfg = settings or load_settings()
     stats = {
         "ups": 0,

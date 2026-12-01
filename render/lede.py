@@ -1,4 +1,4 @@
-"""头版「今日综述」。手册要求读 Top 20 写约 200 字;没 API 时用抽句兜底。"""
+""
 from __future__ import annotations
 
 import re
@@ -96,7 +96,7 @@ def llm_lede(articles: list[Article], kind: str, *, timeout: float = 12.0) -> st
 
 
 def make_lede(articles: list[Article], kind: str) -> tuple[str, str]:
-    """返回 (综述, 来源 heuristic/llm)。失败永不抛。"""
+    ""
     got = llm_lede(articles, kind)
     if got:
         return got, "llm"

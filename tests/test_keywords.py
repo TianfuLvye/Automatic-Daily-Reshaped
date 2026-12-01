@@ -1,4 +1,4 @@
-"""关键词 DSL + keywords.yaml 覆盖面验收。"""
+""
 from __future__ import annotations
 
 import sys

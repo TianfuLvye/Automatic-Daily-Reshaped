@@ -1,4 +1,4 @@
-"""正文抽取。"""
+""
 
 from enrich.extract import (
     ExtractResult,

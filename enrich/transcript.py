@@ -1,4 +1,4 @@
-"""手动口播流水线：下载音频 → 火山 STT → Flash 改稿。不改 enrich 网页抽取。"""
+""
 from __future__ import annotations
 
 import json

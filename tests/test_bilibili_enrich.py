@@ -1,4 +1,4 @@
-"""B 站白名单发现：解析 URL、合集分页、RSSHub UP 投稿、目录落盘。"""
+""
 from __future__ import annotations
 
 import json

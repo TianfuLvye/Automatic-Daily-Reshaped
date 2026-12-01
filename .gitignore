@@ -9,13 +9,11 @@ wheels/
 # Virtual environments
 .venv
 
-# Secrets (RSSHub / 知乎 Cookie 等)—— 绝不要提交
 .env
 .env.*
 !.env.example
 config/wechat.yaml
 config/overlay.yaml
-# 知乎收藏夹导入正文,个人数据不进仓库
 config/golden.jsonl
 
 # Runtime data (SQLite, rendered md/pdf)
@@ -26,7 +24,6 @@ data/
 render/sections/*.md
 !render/sections/.gitkeep
 
-# MediaCrawler 克隆与浏览器档案(含登录态,勿提交)
 third_party/MediaCrawler/
 
 # OS / editor

@@ -1,4 +1,4 @@
-"""排版验收:期次目录 → newspaper-layout articles.json。不跑 Chromium 拼版。"""
+""
 from __future__ import annotations
 
 import json
@@ -20,9 +20,6 @@ from render.newspaper import TEMPLATES_DIR
 from render.parse_edition import parse_edition_dir
 
 PASS = FAIL = 0
-DOC = ROOT / "docs" / "8-render.md"
-ADR_OLD = ROOT / "docs" / "adr" / "007-newspaper-grid.md"
-ADR_NEW = ROOT / "docs" / "adr" / "009-newspaper-layout-v04.md"
 SAMPLE = ROOT / "data" / "editions" / "2026-08-28-am"
 
 
@@ -34,17 +31,6 @@ def check(name: str, cond: bool, extra: str = "") -> None:
     else:
         FAIL += 1
         print(f"  FAIL  {name}  {extra}")
-
-
-print("\n[排版] 文档与 ADR")
-check("8-render 笔记存在", DOC.exists())
-check("ADR-007 仍在(已 superseded)", ADR_OLD.exists())
-check("ADR-009 存在", ADR_NEW.exists())
-if DOC.exists():
-    t = DOC.read_text(encoding="utf-8")
-    check("笔记写了 newspaper-layout / articles.json", "newspaper-layout" in t and "articles.json" in t)
-if ADR_OLD.exists():
-    check("ADR-007 标明 superseded", "superseded" in ADR_OLD.read_text(encoding="utf-8").lower())
 
 
 print("\n[排版] kind / priority 规则")

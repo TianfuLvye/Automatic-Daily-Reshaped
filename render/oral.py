@@ -1,4 +1,4 @@
-"""口播栏 Markdown。合集滴灌与订阅 UP 的见报稿。"""
+""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone

@@ -1,4 +1,4 @@
-"""正文抽取测试语料:20 页本地 HTML,不打外网。"""
+""
 from __future__ import annotations
 
 PARA = (
@@ -81,7 +81,6 @@ PAGES: list[tuple[str, str, bool]] = [
     ("https://en.example.org/wiki/robots", _page("Robots.txt is a hint, not a law", PARA), True),
     ("https://media.example.com/long", _page("深度：产业链上的库存周期", PARA * 2), True),
     ("https://media.example.com/interview", _page("访谈：一个人的报纸系统", PARA), True),
-    # 应降级
     ("https://paywall.example.com/pro", _page("会员文", SHORT_TEASER), False),
     ("https://portal.example.com/home", _nav_only("门户首页"), False),
     ("https://mp.weixin.qq.com/s/imgonly", _weixin("纯图片推文", "打开APP 查看"), False),

@@ -1,4 +1,4 @@
-"""订阅源控制台 HTTP API + 静态页。"""
+""
 from __future__ import annotations
 
 import os
@@ -193,7 +193,6 @@ def create_app(
         updates.pop("clear_title_regex", None)
         if body.clear_title_regex:
             overlay_patch = dict(updates)
-            # title_regex 空字符串表示清掉
             overlay_patch["title_regex"] = ""
             updates = overlay_patch
         try:

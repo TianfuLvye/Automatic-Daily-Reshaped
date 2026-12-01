@@ -1,4 +1,4 @@
-"""口播出报准备：合集滴灌 + UP 新片。游标只在见报后前进。"""
+""
 from __future__ import annotations
 
 import json
@@ -86,7 +86,7 @@ def is_gone_error(exc: BaseException) -> bool:
 
 
 def merge_item_images(store: Store, item: Item, extra: list[dict]) -> Item:
-    """把封面候选并进 Item.images，去重 URL。"""
+    ""
     have = {(rec.get("url") or "") for rec in (item.images or []) if rec.get("url")}
     merged = list(item.images or [])
     for rec in extra:
@@ -268,7 +268,7 @@ def prepare_oral(
 
 
 def commit_drip(prepared: PreparedOral, printed: list[Item], *, now: datetime | None = None) -> None:
-    """仅对已经出现在口播栏里的滴灌稿前进游标。"""
+    ""
     if prepared.drip_dir is None or prepared.catalog_dir is None:
         return
     printed_hashes = {it.content_hash for it in printed}

@@ -1,4 +1,4 @@
-"""把一期报纸推到已启用的通道。目前只有 email。"""
+""
 from __future__ import annotations
 
 import json

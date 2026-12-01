@@ -1,7 +1,4 @@
-"""RSSCollector / feeds 配置 / subscriptions 渲染验收。
-
-网络相关用例在本机 RSSHub 未启动时 skip,不拖垮 CI/离线开发。
-"""
+""
 from __future__ import annotations
 
 import tempfile
@@ -66,7 +63,6 @@ def test_feeds_config_coverage():
     feeds = load_feeds()
     check("feeds >= 10", len(feeds) >= 10, f"got {len(feeds)}")
     names = {f["name"] for f in feeds}
-    # 用户指定账号必须出现(不定个人 B 站 UP)
     must_substrings = ["Thoughts Memo", "差评君", "知乎日报", "华尔街日报"]
     for s in must_substrings:
         check(f"feed covers {s}", any(s in n for n in names))
@@ -90,7 +86,6 @@ def test_feeds_config_coverage():
     )
     check("has bangumi/weekly style feed", len(bangumi_ish) >= 1)
     check("does not subscribe 每周必看", not any("每周必看" in n for n in names))
-    # {rsshub} 应被展开
     check(
         "rsshub placeholder expanded",
         all("{rsshub}" not in f["url"] for f in feeds),
@@ -115,7 +110,7 @@ def test_registry_rss_collectors():
 
 
 def test_rss_collector_local_feed():
-    """不依赖 RSSHub:用本地 Atom/RSS 文件验证解析与入库。"""
+    ""
     xml = """<?xml version="1.0" encoding="utf-8"?>
     <rss version="2.0">
       <channel>
@@ -173,7 +168,6 @@ def test_rss_collector_local_feed():
         try:
             new, dup = store.upsert_items(items)
             check("upsert new", new == 3 and dup == 0)
-            # 再采一次应全 dup
             items2 = list(c.collect())
             new2, dup2 = store.upsert_items(items2)
             check("idempotent", new2 == 0 and dup2 == 3)
@@ -222,28 +216,22 @@ def test_subscriptions_render():
             path = write_subscriptions_section(
                 store, window_hours=24 * 365 * 10, limit=10, out_dir=out
             )
-            # write 用真实 feeds;只要文件写出即可
             check("wrote subscriptions.md", path.exists() and path.stat().st_size > 0)
         finally:
             store.close()
 
 
-def test_wechat_adr():
-    adr = Path(__file__).resolve().parent.parent / "docs/adr/002-wechat-mp-strategy.md"
+def test_wechat_files():
     example = Path(__file__).resolve().parent.parent / "config/wechat.yaml.example"
     wewe_compose = Path(__file__).resolve().parent.parent / "docker-compose.wewe-rss.yml"
-    check("ADR-002 exists", adr.exists())
     check("wechat.yaml.example exists", example.exists())
     check("docker-compose.wewe-rss.yml exists", wewe_compose.exists())
-    text = adr.read_text(encoding="utf-8")
-    check("ADR mentions WeWe RSS", "WeWe RSS" in text or "wewe" in text.lower())
 
 
 def test_live_rsshub_smoke():
     if not _rsshub_up():
         print("[SKIP] live RSSHub not reachable — start with: docker compose up -d")
         return
-    # 挑几个相对稳的路由做连通性(知乎可能要 Cookie,失败不直接判整组挂)
     probes = [
         ("bangumi/today", "{rsshub}/bangumi.tv/calendar/today"),
         ("wsj/official", "https://feeds.a.dj.com/rss/RSSWorldNews.xml"),
@@ -620,7 +608,7 @@ def main():
     test_title_exclude_regex_drops_ads()
     test_subscriptions_render()
     test_text_cleanup_and_filters()
-    test_wechat_adr()
+    test_wechat_files()
     test_live_rsshub_smoke()
     print("All RSS checks passed (live probes may have been skipped).")
 

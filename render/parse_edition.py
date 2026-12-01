@@ -1,4 +1,4 @@
-"""从一期目录的 Markdown 版面文件读出 Article。不回头打 collector。"""
+""
 from __future__ import annotations
 
 import re
@@ -22,8 +22,6 @@ _HTML_IMG_RE = re.compile(r'<img[^>]+src=["\']([^"\']+)["\'][^>]*>', re.I)
 _H1 = re.compile(r"^# (.+)$", re.M)
 _FN = re.compile(r"^F(\d+)\s*·\s*(.+)$")
 
-# 字符预算只是防病态输入的安全阀(比如抓回来的整站 dump),不是编辑裁稿刀:
-# 正常稿件必须全文见报。真超了也在段落边界下刀,并印「本文有删节」认账。
 _MAX_CHARS = {
     "headline": 6000,
     "deepread": 5000,
@@ -254,7 +252,6 @@ def _clean_index_body(text: str) -> str:
     for line in text.splitlines():
         s = line.strip()
         if s.startswith("## ") and not s.startswith("### "):
-            # 体检报告的「容量 / 各网 24h」这类小节标题留作加粗段,否则报告读成一坨
             lines.extend(["", f"**{s[3:].strip()}**", ""])
             continue
         if s.startswith("#"):
@@ -359,7 +356,7 @@ _DIGEST_SECTIONS: list[tuple[str, str, str, str]] = [
 
 
 def _parse_digest_fallback(text: str, *, base: Path | None = None) -> list[Article]:
-    """只有 digest.md、没有分版文件时按 H1 栏目再拆 ##。"""
+    ""
     articles: list[Article] = []
     seen: set[str] = set()
     chunks = re.split(r"(?m)^# (?!#)", text)

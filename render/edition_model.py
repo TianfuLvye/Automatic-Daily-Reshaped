@@ -1,4 +1,4 @@
-"""期次解析用的文章模型。只描述「印什么」,不描述格子怎么摆。"""
+""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class ImageSpec:
-    """一篇稿最多吃 1–3 张图。没有真实文件时也可以只带宽高。"""
+    ""
 
     src: str = ""
     width_px: int = 1200

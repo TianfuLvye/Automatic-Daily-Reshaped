@@ -1,4 +1,4 @@
-"""B 站音频下载。只抽音轨，需要本机 ffmpeg。"""
+""
 from __future__ import annotations
 
 from pathlib import Path
@@ -16,7 +16,7 @@ BILI_HTTP_HEADERS = {
 
 
 def bilibili_ydl_opts(dest_dir: Path) -> dict[str, Any]:
-    """yt-dlp 选项。B 站 playurl 无 Referer/Origin 时常 412。"""
+    ""
     dest_dir.mkdir(parents=True, exist_ok=True)
     return {
         "format": "bestaudio/best",
@@ -90,7 +90,7 @@ def download_bilibili_audio(url: str, dest_dir: Path) -> tuple[Path, dict[str, A
 
 
 def thumbnail_candidates(info: dict[str, Any], *, limit: int = 2) -> list[dict[str, str]]:
-    """封面 + 可选另一张静帧 URL。同一图不同尺寸只留一张。"""
+    ""
     out: list[dict[str, str]] = []
     seen: set[str] = set()
 

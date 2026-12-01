@@ -1,4 +1,4 @@
-"""推送验收:通道选择 + 邮件组装 + Compose 全家桶结构。不连真实 SMTP / 不强制 docker up。"""
+""
 from __future__ import annotations
 
 import json
@@ -26,10 +26,6 @@ from notify.email import build_message
 from notify.push import already_sent, push_edition_dir
 
 PASS = FAIL = 0
-DOC = ROOT / "docs" / "9-notify.md"
-ADR = ROOT / "docs" / "adr" / "010-notify-email.md"
-COMPOSE_DOC = ROOT / "docs" / "9-compose.md"
-ADR011 = ROOT / "docs" / "adr" / "011-compose-runtime.md"
 COMPOSE_YML = ROOT / "docker-compose.yml"
 DOCKERFILE = ROOT / "Dockerfile"
 ENTRYPOINT = ROOT / "docker" / "entrypoint.sh"
@@ -98,18 +94,6 @@ def _smtp() -> SmtpConfig:
         use_ssl=True,
         starttls=False,
     )
-
-
-print("\n[推送] 文档")
-check("9-notify 笔记存在", DOC.exists())
-check("ADR-010 存在", ADR.exists())
-if DOC.exists():
-    t = DOC.read_text(encoding="utf-8")
-    check("笔记写了 SMTP / digest.pdf", "SMTP" in t and "digest.pdf" in t)
-    check("笔记写了不内联 A3 HTML", "内联" in t or "digest.html" in t)
-if ADR.exists():
-    adr = ADR.read_text(encoding="utf-8")
-    check("ADR 选择邮件为主通道", "邮件" in adr and "主通道" in adr)
 
 
 print("\n[推送] 通道选择")
@@ -253,17 +237,9 @@ check("push 子命令有 --dry-run", sub is not None and "--dry-run" in sub.form
 
 
 print("\n[部署] Compose 全家桶")
-check("9-compose 笔记存在", COMPOSE_DOC.exists())
-check("ADR-011 存在", ADR011.exists())
 check("Dockerfile 存在", DOCKERFILE.exists())
 check("entrypoint 存在", ENTRYPOINT.exists())
 check(".dockerignore 存在", DOCKERIGNORE.exists())
-if COMPOSE_DOC.exists():
-    t = COMPOSE_DOC.read_text(encoding="utf-8")
-    check("compose 笔记写了 bind mount / 冷启动", "data" in t and "冷启动" in t)
-if ADR011.exists():
-    adr = ADR011.read_text(encoding="utf-8")
-    check("ADR-011 写了环境变量覆盖 URL", "FISHNET_DAILYHOT_URL" in adr or "环境变量" in adr)
 if README.exists():
     readme = README.read_text(encoding="utf-8")
     check("README 有 docker compose up -d", "docker compose up -d" in readme)

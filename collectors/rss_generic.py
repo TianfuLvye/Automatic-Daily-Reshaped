@@ -1,8 +1,4 @@
-"""通用 RSS Collector。
-
-一张网适配 N 个 feed:配置在 config/sources.yaml 的 feeds 段。
-部分源会在 content:encoded 里直接给全文,先捡白嫖再决定要不要走正文抽取。
-"""
+""
 from __future__ import annotations
 
 import re
@@ -30,7 +26,7 @@ def _empty_feed_error(url: str, *, wechat: bool) -> RuntimeError:
 
 
 def slugify(name: str) -> str:
-    """把订阅显示名收成 collector 后缀:ascii/中文都可,空白变下划线。"""
+    ""
     s = name.strip().lower()
     s = re.sub(r"[\s/\\]+", "_", s)
     s = re.sub(r"[^\w\u4e00-\u9fff\-]+", "", s, flags=re.UNICODE)
@@ -44,7 +40,7 @@ def compile_title_exclude(pat: str | None) -> re.Pattern | None:
 
 
 def title_exclude_by_collector(feeds: list[dict] | None = None) -> dict[str, re.Pattern]:
-    """collector 名 → 标题排除正则。未传 feeds 时读当前合并后的订阅表。"""
+    ""
     from core.settings import load_feeds
 
     rows = feeds if feeds is not None else load_feeds()
@@ -60,7 +56,7 @@ def title_exclude_by_collector(feeds: list[dict] | None = None) -> dict[str, re.
 
 
 def is_excluded_feed_title(it, *, patterns: dict[str, re.Pattern] | None = None) -> bool:
-    """标题命中该源的 title_exclude_regex,当广告丢掉。只看标题,不看正文。"""
+    ""
     pats = title_exclude_by_collector() if patterns is None else patterns
     rx = pats.get(getattr(it, "collector", "") or "")
     if not rx:
@@ -69,12 +65,12 @@ def is_excluded_feed_title(it, *, patterns: dict[str, re.Pattern] | None = None)
 
 
 def _strip_html(html: str, *, single_line: bool = False) -> str:
-    """兼容旧名。正文保留段落;标题才压成一行。"""
+    ""
     return html_to_text(html or "", single_line=single_line)
 
 
 def _extract_content(entry: dict) -> str | None:
-    """优先 content:encoded / content[],再退到 summary。返回纯文本或 None。"""
+    ""
     for c in entry.get("content") or []:
         val = c.get("value") if isinstance(c, dict) else None
         if val and len(_strip_html(val)) > 80:
@@ -95,7 +91,7 @@ def _parse_struct_time(st) -> datetime | None:
 
 
 def _entry_to_raw(entry: Any) -> dict:
-    """feedparser 的 entry 不是纯 dict,尽量收成可 JSON 化的结构。"""
+    ""
     if isinstance(entry, dict):
         keys = entry.keys()
     else:
@@ -143,7 +139,6 @@ class RSSCollector(BaseCollector):
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.name = f"rss_{slugify(cfg['name'])}"
-        # 允许单源覆盖默认轮询间隔(高频 UP 可配更短)
         if cfg.get("interval_minutes"):
             self.interval_minutes = int(cfg["interval_minutes"])
         self._title_re = None
@@ -156,7 +151,6 @@ class RSSCollector(BaseCollector):
         url = self.cfg["url"]
         feed = None
         last_exc: Exception | None = None
-        # RSSHub 偶发返回 HTML 错误页;轻量重试一次
         wechat = str(self.cfg.get("source") or "") == "wechat_mp"
         for attempt in range(2):
             feed = feedparser.parse(url)
@@ -166,11 +160,9 @@ class RSSCollector(BaseCollector):
                 last_exc = RuntimeError(f"feed broken: {feed.bozo_exception}")
             else:
                 last_exc = _empty_feed_error(url, wechat=wechat)
-            # 公众号刚请 WeWe 刷过，空 Atom 再等 1.5s 也变不出稿。
             if attempt == 0 and not wechat:
                 time.sleep(1.5)
         assert feed is not None
-        # bozo=1 但有 entries 是常态(不规范 XML);只有「坏且空」才算失败
         if not feed.entries:
             raise last_exc or _empty_feed_error(url, wechat=wechat)
 
@@ -196,7 +188,6 @@ class RSSCollector(BaseCollector):
                     continue
             summary = summary_full[:500] or None
             content = _extract_content(e)
-            # RSSHub 快讯往往只有 summary、没有 content:encoded;别把全文截成 500 字后丢掉。
             if not content and len(summary_full) >= 80:
                 content = summary_full
             if source == Source.ZHIHU and content:

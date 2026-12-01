@@ -1,15 +1,4 @@
-"""批判性思考评分 —— S_llm。
-
-工业推荐的两阶段:粗排(便宜信号) → 精排(LLM 评委)。
-评委很贵,所以:
-  - 每期最多 coarse_k 次(默认 150)
-  - 已有 llm_summary 的条目不重复打
-  - 没配 API Key 时走启发式,保证离线可测、出报不中断
-
-启发式不是「假 LLM」,它是按同一份 rubric 抽可检验特征:
-数据/多种解释/标明边界 → 加分;标题党/营销/纯播报 → 减分。
-接上 API 后,同一接口换成 JSON 评委即可。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -41,7 +30,7 @@ CRITICAL_RUBRIC = """
 
 @dataclass
 class CriticResult:
-    score01: float          # 写入总分的 0-1
+    score01: float
     raw: float              # 0-10
     reason: str
     angle: str
@@ -85,9 +74,9 @@ _NEWSY = ("据悉", "消息称", "最新进展", "官方通报", "发布会")
 
 
 def heuristic_critic(title: str, body: str) -> CriticResult:
-    """按 rubric 抽特征。分数刻意保守,避免启发式支配总分。"""
+    ""
     text = f"{title}\n{body or ''}"
-    s = 4.0  # 中性偏下,纯播报不该混进「今日一问」
+    s = 4.0
     high_hits = [w for w in _HIGH if w in text]
     s += min(2.5, 0.45 * len(high_hits))
     if _DATA.search(text):
@@ -101,7 +90,7 @@ def heuristic_critic(title: str, body: str) -> CriticResult:
     if n < 80:
         s -= 1.5
     elif n > 8000:
-        s -= 0.4  # 明确不因长而加分,略罚裹脚布
+        s -= 0.4
     s = max(0.0, min(10.0, s))
     if high_hits:
         angle = f"触及:{high_hits[0]}"
@@ -117,7 +106,7 @@ def heuristic_critic(title: str, body: str) -> CriticResult:
 
 
 class Critic:
-    """可替换评委。call_count 用来验收「每期 ≤150」。"""
+    ""
 
     def __init__(self, *, prefer_llm: bool | None = None, timeout: float = 20.0):
         self.timeout = timeout

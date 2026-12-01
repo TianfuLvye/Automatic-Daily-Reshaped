@@ -1,7 +1,4 @@
-"""验收测试 —— 对应各功能的「验收标准」。
-
-运行: python -m tests.test_all   (无需 pytest,便于快速自检)
-"""
+""
 import sys, os, tempfile
 from datetime import datetime, timezone, timedelta
 
@@ -24,7 +21,6 @@ def check(name, cond, extra=""):
         FAIL += 1; print(f"  FAIL  {name}  {extra}")
 
 
-# ============================================================ 基础契约
 print("\n[基础] URL 归一化 —— 验收标准: 8 个 case")
 cases = [
     ("https://www.zhihu.com/question/123/answer/456?utm_source=wechat&utm_medium=social",
@@ -84,7 +80,6 @@ got = st.query_items()[0]
 check("content 被回填", got.content == "正文来了", str(got.content))
 
 
-# ============================================================ 调度
 print("\n[调度] 失败隔离 —— collector 抛异常不得中断调用方")
 class Bad(BaseCollector):
     name, interval_minutes = "bad", 30
@@ -126,7 +121,6 @@ left = [i.content_hash for i in st.query_items(unused_only=True)]
 check("已用条目不再进入候选", all(x not in left for x in hs))
 
 
-# ============================================================ 关键词
 print("\n[关键词] 关键词 DSL")
 eng = KeywordEngine([
     KeywordGroup(name="自选股", must=["宁德时代"],
@@ -147,17 +141,13 @@ check("空组不匹配一切", KeywordEngine([KeywordGroup(name="x")]).match("�
 check("score 有饱和", 0 < eng.score("宁德时代财报") < 1)
 
 
-# ============================================================ 排序与去重
 print("\n[排序] SimHash 近似去重")
 t1 = "宁德时代发布新一代麒麟电池 能量密度大幅提升"
-t2 = "宁德时代发布新一代麒麟电池，能量密度大幅提升。"   # 转载, 仅标点差异
-t3 = "宁德时代今日发布新一代麒麟电池 官方称能量密度提升明显"  # 改写转载
+t2 = "宁德时代发布新一代麒麟电池，能量密度大幅提升。"
+t3 = "宁德时代今日发布新一代麒麟电池 官方称能量密度提升明显"
 t4 = "上海今天下暴雨 多条地铁线路停运"
 check("完全转载距离 <= 3", hamming(simhash(t1), simhash(t2)) <= 3,
       str(hamming(simhash(t1), simhash(t2))))
-# ★ 这是一条「反向验收」:SimHash 抓不到改写稿,这正是它的已知边界。
-# 实测汉明距离约 19,远超阈值 3。请把这个数字记住——它就是你
-# 必须再做一层 embedding 语义聚类(L3)的实证理由,而不是我说要做你就做。
 _d13 = hamming(simhash(t1), simhash(t3))
 check(f"改写转载 SimHash 抓不到(实测距离 {_d13}, 这是预期行为)", _d13 > 3, str(_d13))
 check("改写稿仍比无关内容近", _d13 < hamming(simhash(t1), simhash(t4)),
@@ -183,12 +173,10 @@ check("分桶能召回近似项", "1" in idx.find_dupes("0"))
 check("分桶不误召回无关项", "3" not in idx.find_dupes("0"))
 
 
-# ============================================================ 排序
 print("\n[排序] TasteProfile —— 多簇 vs 单一质心")
 import numpy as np
 rng = np.random.default_rng(0)
 d = 32
-# 构造三簇兴趣: 分布式系统 / 社会学 / 近代史
 anchors = rng.normal(size=(3, d)); anchors /= np.linalg.norm(anchors, axis=1, keepdims=True)
 fav_vecs = np.vstack([a + 0.15 * rng.normal(size=(20, d)) for a in anchors])
 fav_lens = list(rng.lognormal(mean=np.log(2500), sigma=0.4, size=60).astype(int))
@@ -228,7 +216,7 @@ print("\n[排序] 探索机制(信息茧房解药)")
 ranked = []
 for i in range(60):
     sim_v = 0.9 - i * 0.012
-    llm_v = 0.95 if i > 40 else 0.6         # 尾部有高质量陌生内容
+    llm_v = 0.95 if i > 40 else 0.6
     ranked.append((f"item{i}", final_score(sim=sim_v, len_s=.5, llm=llm_v,
                                            hot=.5, kw=.3, age_hours=1)))
 sel = apply_exploration(ranked, n_slots=20, explore_ratio=0.15, seed=1)
@@ -238,11 +226,10 @@ check("确有低相似度高质量内容入选",
 
 print("\n[排序] MMR 多样性")
 vecs = np.zeros((6, 8), dtype=np.float32)
-vecs[0, 0] = 1; vecs[1, 0] = 1; vecs[2, 0] = 1   # 三篇几乎同向
+vecs[0, 0] = 1; vecs[1, 0] = 1; vecs[2, 0] = 1
 vecs[3, 1] = 1; vecs[4, 2] = 1; vecs[5, 3] = 1
 ranked_mmr = [(f"t{i}", final_score(sim=.9, len_s=.5, llm=.5, hot=.5, kw=.5, age_hours=1))
               for i in range(6)]
-# 让前三篇分数最高,若无 MMR 会全选同向
 for i in range(3):
     ranked_mmr[i] = (f"t{i}", final_score(sim=.95, len_s=.5, llm=.5, hot=.5, kw=.5, age_hours=1))
 picked = apply_mmr(ranked_mmr, vecs, n_slots=3, lambda_=0.5)

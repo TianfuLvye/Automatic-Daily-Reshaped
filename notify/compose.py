@@ -1,8 +1,4 @@
-"""把一期报纸收成邮件可读的摘要,而不是把 A3 digest.html 塞进正文。
-
-A3 报纸 HTML 约数 MB、依赖打印 CSS 和内嵌图,邮箱会裁样式或拒收。
-正文用头版/深度标题列表;PDF 当附件归档。
-"""
+""
 from __future__ import annotations
 
 import html
@@ -22,7 +18,6 @@ SECTION_LABELS = {
     "health": "系统体检",
 }
 
-# 邮件只扫读。体检默认不进正文(报纸末页已经有)。
 SECTION_LIMITS = {
     "lede": 1,
     "headline": 6,

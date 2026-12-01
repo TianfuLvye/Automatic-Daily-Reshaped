@@ -1,7 +1,4 @@
-"""通用滴灌游标：按序每次取一条，成功见报后再前进。
-
-不依赖 Item / B 站 / STT。合集、以后的书章节都给 list[DripUnit] 即可。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -76,7 +73,7 @@ def _index_of(units: Sequence[DripUnit], unit_id: str | None) -> int | None:
 
 
 def next_index(units: Sequence[DripUnit], state: DripState) -> int:
-    """下一条在 units 里的下标；队列耗尽则为 len(units)。"""
+    ""
     if not units:
         return 0
     found = _index_of(units, state.last_id)
@@ -103,7 +100,7 @@ def advance(
     *,
     now: datetime | None = None,
 ) -> DripState:
-    """见报（或确认失效跳过）后前进。last_id 以本次 unit 为准。"""
+    ""
     ts = (now or datetime.now(UTC)).astimezone(UTC)
     found = _index_of(units, unit.id)
     idx = (found + 1) if found is not None else next_index(units, state) + 1

@@ -1,4 +1,4 @@
-"""定向采集验收:进程隔离、频率/并发、Item 转换入库、笔记与 ADR。"""
+""
 from __future__ import annotations
 
 import tempfile
@@ -11,8 +11,6 @@ from core.store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tests" / "fixtures" / "xhs_creator.jsonl"
-ADR = ROOT / "docs" / "adr" / "003-mediacrawler-scope.md"
-NOTES = ROOT / "docs" / "notes" / "anti-crawling.md"
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -98,24 +96,12 @@ def test_not_in_default_collect():
     check("get_collector 能找到 targeted", got is not None and got.interval_minutes >= 360)
 
 
-def test_docs():
-    check("ADR-003 exists", ADR.exists())
-    text = ADR.read_text(encoding="utf-8")
-    check("ADR 写清定位", "小红书" in text and ("6 小时" in text or "360" in text))
-    check("ADR 写清边界", "搜索" in text or "RSSHub" in text)
-    check("anti-crawling.md exists", NOTES.exists())
-    notes = NOTES.read_text(encoding="utf-8")
-    for key in ("登录", "签名", "Playwright", "并发"):
-        check(f"notes mentions {key}", key in notes)
-
-
 def main():
     test_interval_and_concurrency()
     test_jsonl_to_item_and_store()
     test_empty_jsonl_raises()
     test_row_to_item_raw_note_shape()
     test_not_in_default_collect()
-    test_docs()
     print("All targeted collection checks passed.")
 
 

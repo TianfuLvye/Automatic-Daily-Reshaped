@@ -1,25 +1,4 @@
-"""Automatic Daily 统一 CLI 入口。
-
-用法示例:
-  uv run main.py --help
-  uv run main.py collect --only hotlist_weibo
-  uv run main.py collect --only-rss
-  uv run main.py collect --only-targeted # 定向采集,不进默认 collect
-  uv run main.py collect                 # 热榜 + RSS 订阅
-  uv run main.py enrich --limit 20       # 正文抽取 + B 站白名单发现
-  uv run main.py transcript BV19d4y1D7n3 # 口播：下载音频 → 火山 STT → 改稿
-  uv run main.py render --edition am     # 出一期早报(含 PDF)
-  uv run main.py pdf                     # 对已有期次只排版,不重跑打分
-  uv run main.py client                  # 启动移动端客户端
-  uv run main.py push                    # 邮件推送最近一期
-  uv run main.py golden                  # 拟合收藏夹画像
-  uv run main.py ab --kind am            # 热度 vs 打分对照
-  uv run main.py feedback --edition DATE-am --n 1 --label 1
-  uv run main.py health                  # 系统体检
-  uv run main.py serve                   # 常驻调度(出报后自动 push)
-  uv run main.py console                 # 本机网页控制台，改订阅源
-  uv run main.py stats
-"""
+""
 from __future__ import annotations
 
 import argparse
@@ -72,7 +51,7 @@ def _resolve_collectors(
 
 
 def cmd_collect(args: argparse.Namespace) -> int:
-    """跑一个或多个采集器,把结果幂等写入 SQLite。"""
+    ""
     store = Store(args.db)
     try:
         collectors, unknown = _resolve_collectors(
@@ -111,7 +90,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
 
 def cmd_stats(args: argparse.Namespace) -> int:
-    """打印库规模、分源计数,以及最近一次采集的 new / dup。"""
+    ""
     store = Store(args.db)
     try:
         st = store.stats()
@@ -145,7 +124,7 @@ def cmd_stats(args: argparse.Namespace) -> int:
 
 
 def cmd_render(args: argparse.Namespace) -> int:
-    """渲染报纸片段,或出一期早报/晚报。"""
+    ""
     if args.edition:
         from pipeline.edition import produce_edition
 
@@ -208,7 +187,7 @@ def cmd_render(args: argparse.Namespace) -> int:
 
 
 def cmd_enrich(args: argparse.Namespace) -> int:
-    """抽网页正文；并列出 B 站白名单视频（不转写）。"""
+    ""
     from enrich.bilibili import enrich_bilibili
     from enrich.extract import enrich_store
 
@@ -232,7 +211,7 @@ def cmd_enrich(args: argparse.Namespace) -> int:
 
 
 def cmd_transcript(args: argparse.Namespace) -> int:
-    """手动转写一条 B 站口播：下载音频 → 火山 STT → Flash 改稿。不改 enrich。"""
+    ""
     from core.settings import load_env_file
     from enrich.transcript import run_transcript
 
@@ -251,7 +230,7 @@ def cmd_transcript(args: argparse.Namespace) -> int:
         if result.layout_path:
             print(f"layout {result.layout_path}")
         return 0
-    except Exception as exc:  # noqa: BLE001 — 命令行要把下载/STT/改稿错误打出来
+    except Exception as exc:  # noqa: BLE001
         print(f"transcript failed: {exc}", file=sys.stderr)
         return 1
     finally:
@@ -259,7 +238,7 @@ def cmd_transcript(args: argparse.Namespace) -> int:
 
 
 def cmd_health(args: argparse.Namespace) -> int:
-    """打印系统体检 Markdown(与报纸最后一页同一份报告)。"""
+    ""
     from pipeline.health import diagnose
     from render.health import render_health_md
 
@@ -273,14 +252,14 @@ def cmd_health(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
-    """启动 APScheduler 常驻进程。"""
+    ""
     from scheduler.run import serve
 
     return serve(db_path=args.db, include_targeted=not args.no_targeted)
 
 
 def cmd_console(args: argparse.Namespace) -> int:
-    """本机网页控制台：增删改 RSS 订阅源。"""
+    ""
     import uvicorn
 
     from console.app import create_app
@@ -293,7 +272,7 @@ def cmd_console(args: argparse.Namespace) -> int:
 
 
 def cmd_client(args: argparse.Namespace) -> int:
-    """写出移动端 edition.json,并启动 auto-daily-client。"""
+    ""
     import os
     import shutil
     import subprocess
@@ -335,7 +314,7 @@ def cmd_client(args: argparse.Namespace) -> int:
 
 
 def cmd_pdf(args: argparse.Namespace) -> int:
-    """对已有一期 Markdown 做 A3 报纸排版。不打 used_in,不跑采集。"""
+    ""
     from core.settings import load_settings
     from render.newspaper import render_newspaper
 
@@ -384,7 +363,7 @@ def cmd_pdf(args: argparse.Namespace) -> int:
 
 
 def cmd_push(args: argparse.Namespace) -> int:
-    """把已有期次发到邮件。未配置 SMTP 时跳过,不算失败。"""
+    ""
     from notify.channels import UnknownChannelError
     from notify.config import NotifyConfigError, load_notify_config, resolve_edition_dir
     from notify.push import push_edition_dir
@@ -425,7 +404,7 @@ def cmd_push(args: argparse.Namespace) -> int:
 
 
 def cmd_golden(args: argparse.Namespace) -> int:
-    """拟合或刷新黄金集画像。不写出报,不碰 used_in。"""
+    ""
     from pipeline.golden import (
         append_jsonl,
         fit_taste,
@@ -459,7 +438,7 @@ def cmd_golden(args: argparse.Namespace) -> int:
 
 
 def cmd_feedback(args: argparse.Namespace) -> int:
-    """记录有用/无用。编号来自该期 ranking.json。"""
+    ""
     import json
 
     store = Store(args.db)
@@ -492,7 +471,7 @@ def cmd_feedback(args: argparse.Namespace) -> int:
 
 
 def cmd_ab(args: argparse.Namespace) -> int:
-    """热度排序 vs 打分函数,写出对照稿,不标记 used_in。"""
+    ""
     from pipeline.rank import collect_rank_candidates, heat_only_order, rank_items
     from render.ranked import render_ab_markdown, render_headline
 

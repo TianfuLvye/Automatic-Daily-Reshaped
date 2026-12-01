@@ -1,11 +1,4 @@
-"""存储层。
-
-设计要点:
-- 幂等由主键 + INSERT OR IGNORE 保证,不靠先 SELECT 再 INSERT(有竞态)。
-- WAL 模式:允许一个写者与多个读者并发,解决多 collector 并行时的
-  `database is locked`。
-- 所有时间以 ISO8601 UTC 字符串存储,SQLite 没有原生 datetime 类型。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -57,8 +50,6 @@ CREATE TABLE IF NOT EXISTS raw_payloads (
     payload      TEXT NOT NULL
 );
 
--- 热榜快照:同一条内容在不同时刻的名次,用于「新上榜 / 蹿升」检测。
--- 注意它是独立于 items 的时序表,items 只保留最后一次的 rank。
 CREATE TABLE IF NOT EXISTS rank_snapshots (
     content_hash TEXT NOT NULL,
     board        TEXT NOT NULL,
@@ -84,7 +75,7 @@ CREATE INDEX IF NOT EXISTS idx_runs ON collector_runs(collector, started_at);
 CREATE TABLE IF NOT EXISTS feedback (
     content_hash TEXT NOT NULL,
     edition      TEXT NOT NULL,
-    label        INTEGER NOT NULL,   -- 1 有用 / -1 无用
+    label        INTEGER NOT NULL,
     created_at   TEXT NOT NULL,
     PRIMARY KEY (content_hash, edition)
 );
@@ -129,13 +120,8 @@ class Store:
         finally:
             cur.close()
 
-    # ------------------------------------------------------------------ 写入
     def upsert_items(self, items: Iterable[Item]) -> tuple[int, int]:
-        """返回 (新增数, 重复数)。
-
-        关键:用 `changes()` 判断是否真的插入了,而不是先查后插。
-        重复时只更新易变字段(rank/heat)和补齐缺失的 content。
-        """
+        ""
         new = dup = 0
         with self.tx() as cur:
             for it in items:
@@ -149,7 +135,6 @@ class Store:
                     new += 1
                 else:
                     dup += 1
-                    # 重复条目:刷新热度,并在原来没有正文/配图时补上
                     cur.execute(
                         "UPDATE items SET rank=?, heat=?, "
                         "content=COALESCE(content, ?), summary=COALESCE(summary, ?), "
@@ -181,7 +166,6 @@ class Store:
                  for i in items if i.rank is not None],
             )
 
-    # ------------------------------------------------------------------ 运行记录
     def start_run(self, collector: str) -> int:
         cur = self._conn.execute(
             "INSERT INTO collector_runs (collector, started_at, status) VALUES (?,?,?)",
@@ -198,7 +182,6 @@ class Store:
              new_count, error, run_id),
         )
 
-    # ------------------------------------------------------------------ 查询
     def query_items(self, since: datetime | None = None, kinds=None,
                     sources=None, unused_only: bool = True,
                     limit: int = 5000) -> list[Item]:
@@ -226,7 +209,7 @@ class Store:
         )
 
     def _migrate(self) -> None:
-        """旧库 CREATE TABLE IF NOT EXISTS 不会加新列。"""
+        ""
         cols = {r[1] for r in self._conn.execute("PRAGMA table_info(items)")}
         if "images" not in cols:
             try:
@@ -235,7 +218,7 @@ class Store:
                 pass
 
     def items_missing_content(self, limit: int = 50) -> list[Item]:
-        """尚未抽出正文、但有 http(s) 链接的条目。"""
+        ""
         rows = self._conn.execute(
             "SELECT * FROM items WHERE url LIKE 'http%' "
             "AND (content IS NULL OR trim(content) = '') "
@@ -245,7 +228,7 @@ class Store:
         return [self._row_to_item(r) for r in rows]
 
     def items_missing_images(self, limit: int = 50) -> list[Item]:
-        """微信 / 见闻 / 知乎里还没抽过配图候选的条目。images='[]' 表示已查过、没有图。"""
+        ""
         rows = self._conn.execute(
             "SELECT * FROM items WHERE url LIKE 'http%' "
             "AND (images IS NULL OR trim(images) = '') "
@@ -263,7 +246,7 @@ class Store:
         return [self._row_to_item(r) for r in rows]
 
     def update_images(self, content_hash: str, images: list) -> None:
-        """回填配图候选。空列表也写,表示已经查过。"""
+        ""
         blob = json.dumps(images or [], ensure_ascii=False)
         self._conn.execute(
             "UPDATE items SET images=? WHERE content_hash=?",
@@ -271,7 +254,7 @@ class Store:
         )
 
     def update_content(self, content_hash: str, content: str) -> None:
-        """回填 items.content。空字符串视为无效,不写。"""
+        ""
         text = (content or "").strip()
         if not text:
             return
@@ -287,7 +270,7 @@ class Store:
         return self._row_to_item(row) if row else None
 
     def find_bilibili_video(self, bvid: str) -> Item | None:
-        """白名单 enrich 入库的播放页。bvid 大小写按 URL 原文匹配。"""
+        ""
         token = (bvid or "").strip()
         if not token:
             return None
@@ -298,10 +281,7 @@ class Store:
         return self._row_to_item(row) if row else None
 
     def newly_entered(self, board: str, window_hours: int = 6) -> list[str]:
-        """窗口内首次出现的条目 hash。
-
-        实现:在窗口内出现过,且在窗口之前从未出现过。
-        """
+        ""
         t0 = (datetime.now(timezone.utc) - timedelta(hours=window_hours)).isoformat()
         rows = self._conn.execute(
             "SELECT DISTINCT content_hash FROM rank_snapshots "
@@ -312,12 +292,7 @@ class Store:
 
     def fast_rising(self, board: str, window_hours: int = 6,
                     min_delta: int = 15) -> list[tuple[str, int]]:
-        r"""排名蹿升检测。
-
-        \Delta r = r_first - min(r_t),窗口内首次名次减去最优名次。
-        用最优名次而非最新名次,是为了捕捉「冲上去又掉下来」的爆点,
-        这类内容往往正是当天最值得记录的。
-        """
+        ""
         t0 = (datetime.now(timezone.utc) - timedelta(hours=window_hours)).isoformat()
         rows = self._conn.execute("""
             SELECT content_hash,
@@ -335,7 +310,7 @@ class Store:
         return sorted(out, key=lambda x: -x[1])
 
     def health(self, hours: int = 24) -> list[dict]:
-        """系统体检:每个 collector 近 N 小时的成功率与产出量。"""
+        ""
         t0 = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
         rows = self._conn.execute("""
             SELECT collector,
@@ -355,7 +330,7 @@ class Store:
         return [dict(r) for r in rows]
 
     def db_size_bytes(self) -> int:
-        """主库 + WAL/SHM,用来做磁盘水位体检。"""
+        ""
         total = 0
         for suffix in ("", "-wal", "-shm"):
             p = self.path if suffix == "" else Path(str(self.path) + suffix)
@@ -364,7 +339,7 @@ class Store:
         return total
 
     def unused_age(self) -> tuple[int, float | None]:
-        """未上报纸条目数,以及最老一条距今多少小时。"""
+        ""
         n = self._conn.execute(
             "SELECT COUNT(*) FROM items WHERE used_in IS NULL"
         ).fetchone()[0]
@@ -381,7 +356,7 @@ class Store:
         return int(n), hours
 
     def unused_readable_age(self) -> tuple[int, float | None]:
-        """未上报纸、且已有正文的文章/帖子。热榜标题堆不算「积压」。"""
+        ""
         row = self._conn.execute(
             "SELECT COUNT(*), MIN(fetched_at) FROM items "
             "WHERE used_in IS NULL AND kind IN ('article','post') "
@@ -405,7 +380,7 @@ class Store:
         cluster_id: str | None = None,
         llm_summary: str | None = None,
     ) -> None:
-        """回写打分结果。只更新传入的字段。"""
+        ""
         sets: list[str] = []
         args: list = []
         if score is not None:
@@ -425,7 +400,7 @@ class Store:
         )
 
     def record_feedback(self, content_hash: str, edition: str, label: int) -> None:
-        """有用=1 / 无用=-1。同一期同一条覆盖写。"""
+        ""
         if label not in (1, -1):
             raise ValueError("label 只能是 1 或 -1")
         now = datetime.now(timezone.utc).isoformat()
@@ -491,7 +466,7 @@ class Store:
         }
 
     def latest_runs_by_collector(self) -> dict[str, dict]:
-        """每个 collector 最近一次运行。控制台用来画状态点。"""
+        ""
         rows = self._conn.execute(
             """
             SELECT r.collector, r.status, r.started_at, r.finished_at,

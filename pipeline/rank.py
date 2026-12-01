@@ -1,10 +1,4 @@
-"""两阶段排序 —— 接到出报 pipeline 的那一层。
-
-    召回/粗排: S_sim + S_len + S_hot + S_kw  (全体候选)
-    精排:      只对 Top 150 跑评委,再加 P_dup、探索、MMR
-
-采集器仍然全量入库;这里才决定今天上哪 30 条。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -45,12 +39,11 @@ EXPLORE_RATIO = 0.15
 MIN_SCORE = 0.12
 MIN_BODY = 80
 SCORE_KINDS = (Kind.ARTICLE, Kind.POST)
-# 热榜平台的标题流不许进个性化版。热度再高也只该待在 02_hotlist。
 HOTLIST_SOURCES = {Source.TOUTIAO, Source.DOUYIN, Source.WEIBO, Source.THEPAPER}
 
 
 def item_hot(it: Item) -> float:
-    """公众号 / 小红书 / 长文:热度权重视为 0 或极低,避免赞数崇拜。"""
+    ""
     if it.source in (Source.WECHAT_MP, Source.XHS):
         return 0.0
     if it.kind == Kind.HOTLIST or it.source in HOTLIST_SOURCES:
@@ -68,7 +61,7 @@ def has_readable_body(it: Item) -> bool:
 def is_rank_candidate(
     it: Item, *, title_exclude: dict | None = None
 ) -> bool:
-    """个性化打分只看订阅长文,不看热榜八卦、B站视频、知乎赞同动态、广告槽。"""
+    ""
     if it.kind == Kind.HOTLIST or it.kind == Kind.VIDEO:
         return False
     if it.source in HOTLIST_SOURCES or it.source == Source.BILIBILI:
@@ -142,7 +135,7 @@ def rank_items(
     coarse_k: int = COARSE_K,
     write_store: Store | None = None,
 ) -> RankResult:
-    """对候选打分。不改 used_in。"""
+    ""
     now = now or datetime.now(timezone.utc)
     taste = taste or get_or_fit_taste()
     critic = critic or Critic()
@@ -201,7 +194,6 @@ def rank_items(
                 ri.item.content_hash, score=bd.total, llm_summary=cr.as_json()
             )
 
-    # 精排后再做事件折叠,主稿带上相关报道
     top_items = [ri.item for ri in top]
     top_vecs = np.stack([ri.vec for ri in top])
     kept, folded = fold_events(top_items, top_vecs, score=lambda i: i.score or 0.0)
@@ -218,7 +210,6 @@ def rank_items(
         folded_ranked.append(ri)
     folded_ranked.sort(key=lambda x: -x.total)
 
-    # 绝对阈值:低分不拿来凑版。热榜标题即使混进来也不要。
     viable = [
         ri for ri in folded_ranked
         if ri.total >= MIN_SCORE and is_rank_candidate(ri.item, title_exclude=title_exclude)
@@ -229,7 +220,6 @@ def rank_items(
 
     n_slots = min(20, len(viable))
     as_pairs = [(_pair_keys(ri)[0], ri.breakdown) for ri in viable]
-    # apply_exploration 期望 (obj, breakdown)
     explored = apply_exploration(as_pairs, n_slots=n_slots, explore_ratio=EXPLORE_RATIO, seed=7)
     order = {id(x[0]): i for i, x in enumerate(explored)}
     explored_items = sorted(viable, key=lambda ri: order.get(id(ri), 999))
@@ -241,7 +231,6 @@ def rank_items(
     )
     ranked = [p[0] for p in diversified]
 
-    # 版面切分:头版 / 深度 / 今日一问,互不重复
     used: set[str] = set()
     headline = _take(ranked, HEADLINE_N, used)
     deep_pool = [
@@ -251,7 +240,6 @@ def rank_items(
         and ri.item.length >= 200
         and has_readable_body(ri.item)
     ]
-    # 宁缺毋滥:没有长文就空着,绝不拿热榜标题凑「深度阅读」。
     deepread = _take(deep_pool, DEEPREAD_N, used)
 
     crit_pool = sorted(
@@ -277,7 +265,7 @@ def rank_items(
 
 
 def _todays_zhihu_daily(items: list[Item], now: datetime) -> Item | None:
-    """当天刊出的知乎日报早报。有多份时取最新一篇。"""
+    ""
     today = now.astimezone(CST).date()
     found: list[Item] = []
     for it in items:
@@ -310,7 +298,7 @@ def ensure_todays_zhihu_daily(
     used: set[str],
     now: datetime,
 ) -> tuple[list[RankedItem], list[RankedItem], list[RankedItem]]:
-    """当天日报钉进深度阅读。订阅 weight 只影响轮询,不能保证上版。"""
+    ""
     pick = _todays_zhihu_daily(items, now)
     if pick is None:
         return headline, deepread, critical
@@ -414,7 +402,7 @@ def ranking_manifest(result: RankResult) -> dict:
 
 
 def heat_only_order(items: list[Item], n: int = 20) -> list[Item]:
-    """A/B 对照组:纯热度。没有 heat 的按 rank,再没有按时间。"""
+    ""
 
     def key(it: Item):
         t = it.published_at or it.fetched_at

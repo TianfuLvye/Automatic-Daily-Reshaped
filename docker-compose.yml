@@ -1,13 +1,8 @@
-# Docker Compose 全家桶。
 #
 #   docker compose up -d
-#   拉起 automatic-daily(serve) + DailyHotApi + RSSHub + Redis。
 #
-# 公众号 WeWe RSS 仍是可选叠加:
 #   docker compose -f docker-compose.yml -f docker-compose.wewe-rss.yml up -d
 #
-# 以前用 `docker run --name dailyhot` 占着 6688 的,先 `docker rm -f dailyhot`。
-# 知乎 Cookie 见 .env.example;改完重建 rsshub:
 #   docker compose up -d --force-recreate rsshub
 
 services:

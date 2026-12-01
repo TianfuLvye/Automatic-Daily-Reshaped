@@ -1,4 +1,4 @@
-"""采集器注册表 —— 从 config/sources.yaml 实例化热榜网 + RSS 订阅 + 定向采集 + 内置 dummy。"""
+""
 from __future__ import annotations
 
 from collectors.dummy import DummyCollector
@@ -16,7 +16,7 @@ def all_collectors(
     include_rss: bool = True,
     include_targeted: bool = False,
 ) -> list[BaseCollector]:
-    """返回当前应跑的采集器实例列表。"""
+    ""
     settings = load_settings()
     out: list[BaseCollector] = []
     if include_dummy:
@@ -40,7 +40,7 @@ def all_collectors(
 
 
 def get_collector(name: str) -> BaseCollector | None:
-    """按 name 查找(如 hotlist_weibo / rss_知乎日报_早报 / dummy)。"""
+    ""
     if name == "dummy":
         return DummyCollector()
     for c in all_collectors(include_dummy=False, include_targeted=True):

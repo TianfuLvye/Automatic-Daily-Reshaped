@@ -1,4 +1,4 @@
-"""调度验收:调度配置、失败隔离出报、used_in、体检页能报出制造的故障。"""
+""
 from __future__ import annotations
 
 import os
@@ -23,8 +23,6 @@ from render.subscriptions import collect_subscription_items
 from scheduler.run import build_scheduler, refresh_wechat_feeds
 
 ROOT = Path(__file__).resolve().parent.parent
-DOC = ROOT / "docs" / "6-scheduler.md"
-ADR = ROOT / "docs" / "adr" / "005-scheduler-runtime.md"
 
 
 def check(name: str, cond: bool, detail: str = "") -> None:
@@ -417,16 +415,6 @@ def test_round_robin_caps_one_feed():
     store.close()
 
 
-def test_docs():
-    check("6-scheduler doc exists", DOC.exists())
-    text = DOC.read_text(encoding="utf-8")
-    for key in ("APScheduler", "jitter", "coalesce", "used_in", "系统体检"):
-        check(f"doc mentions {key}", key in text)
-    check("adr-005 exists", ADR.exists())
-    adr = ADR.read_text(encoding="utf-8")
-    check("adr mentions 家庭 IP", "家庭" in adr or "树莓派" in adr)
-
-
 def main_tests() -> None:
     test_scheduler_job_config()
     test_refresh_wechat_skips_non_wechat()
@@ -438,7 +426,6 @@ def main_tests() -> None:
     test_cli_subcommands_independent()
     test_targeted_disabled_without_creator()
     test_round_robin_caps_one_feed()
-    test_docs()
     print("All scheduler checks passed.")
 
 

@@ -1,19 +1,4 @@
-"""热榜长时间稳定性验收。
-
-验收标准原文:至少 5 个平台热榜稳定入库,连跑 6 小时无崩溃。
-
-用法:
-  # 你自己跑完整 6 小时
-  uv run python -m tests.test_hotlist_endurance --hours 6
-
-  # 开发冒烟(~3 分钟,默认间隔 60s,约 3 轮)
-  uv run python -m tests.test_hotlist_endurance --minutes 3 --interval 60
-
-退出码:
-  0 = 全程无崩溃,且至少一轮「≥5 个平台成功入库」
-  1 = 参数/配置错误,或未达成功门槛
-  2 = 出现未捕获异常(真崩溃)
-"""
+""
 from __future__ import annotations
 
 import argparse
@@ -27,7 +12,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-# 单板失败会被安全壳吞掉;连跑时不要把整段 traceback 刷屏
 logging.getLogger("automatic_daily").setLevel(logging.ERROR)
 
 from core.base import run_collector
@@ -83,7 +67,7 @@ def _duration_seconds(args: argparse.Namespace) -> float:
 
 
 def run_round(store: Store, min_ok: int) -> tuple[int, int, dict[str, str]]:
-    """返回 (ok_count, fail_count, {name: status})。"""
+    ""
     statuses: dict[str, str] = {}
     ok = fail = 0
     for c in all_collectors(include_dummy=False):
@@ -119,7 +103,6 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  db       : {args.db}")
     print("=" * 60)
 
-    # 连通性预检:不绑定单一榜(weibo 上游常 500),至少 1 个榜有数据即可开跑
     import httpx
     preflight_ok = False
     for b in boards or ["zhihu"]:
@@ -180,7 +163,6 @@ def main(argv: list[str] | None = None) -> int:
                 store.close()
                 return 1
 
-            # 每轮顺便刷新 md,确认渲染路径不崩
             try:
                 path = write_hotlist_section(
                     store, [b for b in boards if b],

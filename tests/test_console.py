@@ -1,7 +1,4 @@
-"""订阅控制台：URL 识别、overlay 合并、API CRUD。
-
-运行: uv run python -m tests.test_console
-"""
+""
 from __future__ import annotations
 
 import json

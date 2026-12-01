@@ -1,4 +1,4 @@
-"""排序验收:黄金集向量化、两阶段召回、事件折叠、A/B、反馈闭环。"""
+""
 from __future__ import annotations
 
 import os
@@ -25,7 +25,6 @@ from pipeline.rank import heat_only_order, is_rank_candidate, rank_items
 from pipeline.edition import produce_edition
 
 PASS = FAIL = 0
-DOC = ROOT / "docs" / "7-ranking.md"
 
 
 def check(name: str, cond: bool, extra: str = "") -> None:
@@ -47,7 +46,6 @@ check("拟合出多簇", fitted.profile.k >= 2, f"k={fitted.profile.k}")
 check("向量维数 > 0", fitted.embedder.dim >= 8, str(fitted.embedder.dim))
 vecs = fitted.embedder.transform([d.text for d in docs])
 check("每人一篇向量", len(vecs) == len(docs))
-# 同簇应比跨簇更近:拿 ai vs finance 的质心近似
 ai = [i for i, d in enumerate(docs) if d.cluster == "ai"][:5]
 fn = [i for i, d in enumerate(docs) if d.cluster == "finance"][:5]
 if ai and fn:
@@ -82,7 +80,6 @@ for i in range(180):
             fetched_at=now,
         )
     )
-# 改写转载,用来测 L3 折叠
 cands.append(
     Item(
         Source.NEWS, Kind.ARTICLE,
@@ -277,9 +274,7 @@ rc_g = main(["golden", "--min-docs", "50"])
 check("golden CLI 拟合成功", rc_g == 0, str(rc_g))
 
 ab_dir = Path(tempfile.mkdtemp()) / "ab"
-# 用上面的临时库做 A/B,不碰正在运行的日常数据库
 rc_ab = main(["--db", str(tmp2 / "ed.db"), "ab", "--kind", "am", "--out-dir", str(ab_dir)])
-# tmp2/ed.db 已 close,重新用有数据的库
 st3_path = Path(tempfile.mkdtemp()) / "ab.db"
 st3 = Store(st3_path)
 st3.upsert_items(cands[:40])
@@ -294,14 +289,6 @@ hi = heuristic_critic("前提错了", "然而数据表明同比下降 8%,另一�
 lo = heuristic_critic("震惊必看", "家人们抓紧入手,不转不是中国人。性价比之王!")
 check("批判文 > 营销文", hi.raw > lo.raw, f"{hi.raw} vs {lo.raw}")
 check("分数在 0-10", 0 <= lo.raw <= 10 and 0 <= hi.raw <= 10)
-
-print("\n[排序] 文档")
-check("7-ranking doc exists", DOC.exists())
-if DOC.exists():
-    t = DOC.read_text(encoding="utf-8")
-    for key in ("两阶段", "黄金集", "事件聚类", "反馈", "A/B"):
-        check(f"doc mentions {key}", key in t)
-
 
 print(f"\n{'='*60}\n  PASSED {PASS}   FAILED {FAIL}\n{'='*60}")
 sys.exit(1 if FAIL else 0)

@@ -1,4 +1,4 @@
-"""滴灌游标与口播栏见报。不访问外网。"""
+""
 from __future__ import annotations
 
 import os

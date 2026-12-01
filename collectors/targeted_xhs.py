@@ -1,11 +1,4 @@
-"""小红书创作者采集 —— 子进程隔离 MediaCrawler。
-
-设计约束:
-- 不 import MediaCrawler(Playwright + Chromium 不能进主进程)
-- 默认 6 小时一轮、并发 = 1
-- 抓不到就抛异常,绝不 return []
-- 测试可注入 jsonl_path,不启动浏览器
-"""
+""
 from __future__ import annotations
 
 import json
@@ -36,9 +29,9 @@ def _ms_to_dt(raw) -> datetime | None:
         ts = float(raw)
     except (TypeError, ValueError):
         return None
-    if ts > 1e14:  # 微秒
+    if ts > 1e14:
         ts /= 1e6
-    elif ts > 1e11:  # 毫秒
+    elif ts > 1e11:
         ts /= 1e3
     try:
         return datetime.fromtimestamp(ts, tz=timezone.utc)
@@ -65,7 +58,7 @@ def _tags(raw) -> list[str]:
 
 
 def row_to_item(row: dict, *, collector: str) -> Item | None:
-    """把 MediaCrawler jsonl 行收成 Item。兼容落库字段与原始 note 结构。"""
+    ""
     user = row.get("user") if isinstance(row.get("user"), dict) else {}
     interact = row.get("interact_info") if isinstance(row.get("interact_info"), dict) else {}
 
@@ -139,7 +132,7 @@ def latest_jsonl(dirpath: Path) -> Path | None:
 
 
 class XHSCreatorCollector(BaseCollector):
-    """指定小红书创作者。重依赖留在子进程,主进程只读 jsonl。"""
+    ""
 
     interval_minutes = 360
     max_concurrency = 1
@@ -162,7 +155,6 @@ class XHSCreatorCollector(BaseCollector):
         self._jsonl_path = Path(jsonl_path) if jsonl_path else None
         self._mc_home = Path(mc_home) if mc_home else load_settings().mc_home
         self._out_dir = Path(out_dir) if out_dir else (ROOT / "data" / "mc_out" / self.name)
-        # 没填 creator_id 且没有现成 jsonl 时不要进调度器,否则每 6 小时报一次「未配置」
         self.enabled = bool(str(cfg.get("creator_id") or "").strip()) or self._jsonl_path is not None
 
     def collect(self) -> Iterable[Item]:
@@ -219,7 +211,6 @@ class XHSCreatorCollector(BaseCollector):
             "--headless",
             "false",
         ]
-        # 不捕获输出:二维码 / Chrome 远程调试确认必须出现在当前终端。
         proc = subprocess.run(
             cmd,
             cwd=home,

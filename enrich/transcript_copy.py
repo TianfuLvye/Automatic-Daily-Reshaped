@@ -1,4 +1,4 @@
-"""口播转写 → 见报稿：短稿改写；长稿先排版再按字数并节抛光。"""
+""
 from __future__ import annotations
 
 import json
@@ -89,7 +89,7 @@ def parse_layout(raw: str, n: int) -> dict:
 
 
 def render_long(*, sentences: list[str], title: str, layout: dict) -> str:
-    """段内句子连成一行；只有双换行才分段。"""
+    ""
     section_at = {idx: name for idx, name in layout["sections"]}
     parts: list[str] = [f"# {title}", "", f"**{layout['guide']}**", ""]
     para: list[str] = []
@@ -210,7 +210,7 @@ def parse_layout_sections(rest: str) -> list[Sec]:
 
 
 def pack_section_jobs(secs: list[Sec], limit: int = POLISH_BATCH) -> list[list[Sec]]:
-    """相邻小节拼到 limit 字；单节超限则按段切，且不与其它节混装。"""
+    ""
     jobs: list[list[Sec]] = []
     cur: list[Sec] = []
     size = 0
@@ -305,7 +305,7 @@ def polish_job(secs: list[Sec], stats: dict) -> list[Sec]:
         got = polish_sections(secs)
         stats["ok"] += 1
         return got
-    except Exception as exc:  # noqa: BLE001 — LLM/JSON 失败都应对半拆或回退该节
+    except Exception as exc:  # noqa: BLE001
         if len(secs) == 1:
             stats["fallback"] += 1
             print(f"polish fallback {labels[0]}: {exc}", file=sys.stderr, flush=True)
@@ -320,7 +320,7 @@ def polish_job(secs: list[Sec], stats: dict) -> list[Sec]:
 
 
 def polish_long(md: str) -> tuple[str, dict]:
-    """对 layout 中间稿按字数合并小节后抛光。导读、节标题和换行结构不动。"""
+    ""
     parts = md.strip().split("\n\n", 2)
     if len(parts) < 3 or not parts[0].startswith("# ") or not parts[1].startswith("**"):
         raise ValueError("layout markdown missing title/guide")
@@ -349,7 +349,7 @@ def to_newspaper(
     uploader: str = "",
     url: str = "",
 ) -> tuple[str, str | None, dict]:
-    """返回 (见报稿, layout 中间稿或 None, 统计)。"""
+    ""
     nchars = char_count(transcript)
     stats: dict = {"chars": nchars}
     if nchars < SHORT_LIMIT:

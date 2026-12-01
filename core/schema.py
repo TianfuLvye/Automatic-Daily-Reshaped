@@ -1,8 +1,4 @@
-"""Automatic Daily 数据契约。
-
-全系统唯一的数据结构。任何 collector 的输出、任何 pipeline 的输入,
-都必须是 Item。改这个文件等于改全系统的 ABI,请慎重。
-"""
+""
 from __future__ import annotations
 
 import hashlib
@@ -21,9 +17,9 @@ class Source(str, Enum):
     DOUYIN = "douyin"
     XHS = "xiaohongshu"
     WECHAT_MP = "wechat_mp"
-    TOUTIAO = "toutiao"      # 今日头条热榜(细来源;勿再糊进 news)
-    THEPAPER = "thepaper"     # 澎湃新闻热榜
-    NEWS = "news"            # 其它泛新闻源的粗分类
+    TOUTIAO = "toutiao"
+    THEPAPER = "thepaper"
+    NEWS = "news"
     FINANCE = "finance"
     RSS = "rss"
     OTHER = "other"
@@ -38,10 +34,8 @@ class Kind(str, Enum):
 
 
 # ---------------------------------------------------------------------------
-# URL 归一化
 # ---------------------------------------------------------------------------
 
-# 追踪参数黑名单。前缀匹配 + 精确匹配两套。
 _TRACKING_PREFIXES = ("utm_", "spm_", "_hs", "mc_", "pk_", "at_", "ga_")
 _TRACKING_EXACT = {
     "spm", "from", "from_source", "from_spmid", "share_token", "share_source",
@@ -54,7 +48,6 @@ _TRACKING_EXACT = {
     "app_platform", "app_version", "channel", "tt_from", "u_code",
 }
 
-# 某些站点的参数是内容标识,绝不能剥。按 host 白名单保护。
 _ESSENTIAL_PARAMS = {
     "mp.weixin.qq.com": {"__biz", "mid", "idx", "sn"},
     "www.bilibili.com": {"p", "t"},
@@ -62,25 +55,20 @@ _ESSENTIAL_PARAMS = {
     "www.zhihu.com": set(),
 }
 
-# 移动端 / 镜像域名 → 规范域名
 _HOST_CANONICAL = {
     "m.weibo.cn": "weibo.com",
     "www.weibo.com": "weibo.com",
     "m.zhihu.com": "www.zhihu.com",
-    "zhuanlan.zhihu.com": "zhuanlan.zhihu.com",  # 专栏是独立命名空间, 保留
+    "zhuanlan.zhihu.com": "zhuanlan.zhihu.com",
     "zhihu.com": "www.zhihu.com",
     "m.bilibili.com": "www.bilibili.com",
-    "b23.tv": "b23.tv",  # 短链无法本地还原, 交给 collector 展开
+    "b23.tv": "b23.tv",
     "bilibili.com": "www.bilibili.com",
 }
 
 
 def normalize_url(url: str) -> str:
-    """把同一内容的不同 URL 变体归一成同一个字符串。
-
-    处理:scheme 统一 https、host 小写去 www 变体、剥追踪参数、
-    参数排序、去空 query、去末尾斜杠、丢弃 fragment(除非是 SPA 锚点)。
-    """
+    ""
     if not url:
         return ""
     url = url.strip()
@@ -99,7 +87,6 @@ def normalize_url(url: str) -> str:
     for k, v in parse_qsl(parts.query, keep_blank_values=False):
         lk = k.lower()
         if essential is not None:
-            # 白名单模式:该站点只保留确定有意义的参数
             if lk in essential:
                 kept.append((k, v))
             continue
@@ -116,23 +103,18 @@ def normalize_url(url: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 标题归一化 —— 用于 hash,不改变展示用的原标题
 # ---------------------------------------------------------------------------
 
 _TITLE_NOISE = re.compile(
-    # 单个 ~ 即可;写成 ~~ 会触发 Python 3.13+ 的集合运算 FutureWarning
     r"[\s\u3000]+|[「」『』【】\[\]()《》<>“”\"'’‘·・,。.!?\:;、~\-—_|｜#]+"
 )
 
 
 def normalize_title(title: str) -> str:
-    """去掉标点、空白、装饰符号,只留内容字符。
-
-    这样「宇树科技发布新机器人!」和「宇树科技发布新机器人」是同一条。
-    """
+    ""
     t = (title or "").strip().lower()
-    t = re.sub(r"^\d+[.、]\s*", "", t)        # 去掉热榜自带的序号前缀
-    t = re.sub(r"[\u200b-\u200f\ufeff]", "", t)  # 零宽字符
+    t = re.sub(r"^\d+[.、]\s*", "", t)
+    t = re.sub(r"[\u200b-\u200f\ufeff]", "", t)
     return _TITLE_NOISE.sub("", t)
 
 
@@ -162,7 +144,6 @@ class Item:
     collector: str = ""
     raw: dict = field(default_factory=dict)
 
-    # 加工层回填
     score: float | None = None
     cluster_id: str | None = None
     llm_summary: str | None = None
@@ -170,23 +151,13 @@ class Item:
 
     content_hash: str = ""
 
-    # 配图候选(url / alt / width / height / role)。出报时再筛 1–3 张下载。
     images: list[dict] = field(default_factory=list)
 
-    # --- 派生 ---
     def normalized_url(self) -> str:
         return normalize_url(self.url)
 
     def compute_hash(self) -> str:
-        """去重主键。
-
-        设计要点:
-        1. 只用「随时间不变」的字段。rank / heat / fetched_at 一律排除,
-           否则同一条热搜每次采集都会变成新记录。
-        2. URL 与标题双保险:URL 归一化后为空(有些热榜不给链接)时,
-           退化为 source + 标题;两者都有时用 URL 为主、标题为辅。
-        3. 用 sha256 截断 32 位十六进制 = 128 bit,碰撞概率可忽略。
-        """
+        ""
         nurl = self.normalized_url()
         ntitle = normalize_title(self.title)
         if nurl:
@@ -201,8 +172,6 @@ class Item:
         if isinstance(self.kind, str):
             self.kind = Kind(self.kind)
         if self.published_at and self.published_at.tzinfo is None:
-            # naive datetime 一律当作北京时间处理后转 UTC。
-            # 绝不允许 naive datetime 进入存储层。
             from datetime import timedelta
             self.published_at = self.published_at.replace(
                 tzinfo=timezone(timedelta(hours=8))
@@ -212,7 +181,6 @@ class Item:
         if not self.content_hash:
             self.content_hash = self.compute_hash()
 
-    # --- 序列化 ---
     def to_row(self) -> dict:
         d = asdict(self)
         d["source"] = self.source.value

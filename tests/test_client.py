@@ -1,4 +1,4 @@
-"""移动端 edition.json:打印契约之外的客户端字段,不跑 Chromium。"""
+""
 from __future__ import annotations
 
 import json

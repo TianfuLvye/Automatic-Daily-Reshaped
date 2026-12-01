@@ -1,4 +1,4 @@
-"""SMTP 发送。只用标准库,不引入第三方邮件 SDK。"""
+""
 from __future__ import annotations
 
 import logging
@@ -63,7 +63,7 @@ def _attach_file(msg: EmailMessage, path: Path, *, edition_id: str) -> None:
 
 
 def send_message(smtp: SmtpConfig, msg: EmailMessage) -> str:
-    """发出去,返回 Message-ID。失败向上抛,由调用方记日志。"""
+    ""
     if smtp.use_ssl:
         client: smtplib.SMTP = smtplib.SMTP_SSL(
             smtp.host, smtp.port, timeout=smtp.timeout

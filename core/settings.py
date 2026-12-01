@@ -1,4 +1,4 @@
-"""加载 config/settings.toml 与 sources.yaml。"""
+""
 from __future__ import annotations
 
 import os
@@ -9,7 +9,6 @@ from pathlib import Path
 
 import yaml
 
-# compose 里用服务名覆盖 settings.toml 的 127.0.0.1,本机 CLI 不受影响。
 ENV_DAILYHOT_URL = "FISHNET_DAILYHOT_URL"
 ENV_RSSHUB_URL = "FISHNET_RSSHUB_URL"
 ENV_WEWE_URL = "FISHNET_WEWE_URL"
@@ -24,7 +23,7 @@ BILIBILI_PATH = ROOT / "config" / "bilibili.yaml"
 
 
 def load_env_file(path: Path | None = None) -> None:
-    """把仓库根目录 .env 填进 os.environ（已有的键不覆盖）。uv run 也会自动加载。"""
+    ""
     env_path = path or (ROOT / ".env")
     if not env_path.exists():
         return
@@ -40,7 +39,7 @@ def load_env_file(path: Path | None = None) -> None:
 
 
 def url_from_env(name: str, fallback: str) -> str:
-    """环境变量优先。空字符串视为未设置,回落到 settings.toml / 默认值。"""
+    ""
     raw = (os.environ.get(name) or "").strip()
     return (raw or fallback).rstrip("/")
 
@@ -52,7 +51,7 @@ def _loopback_host(url: str) -> bool:
 
 
 def rewrite_wewe_loopback(url: str, wewe_url: str) -> str:
-    """wechat.yaml 里常写死 127.0.0.1:4000。容器内改成 wewe-rss 服务名。"""
+    ""
     base = wewe_url.rstrip("/")
     if not url or _loopback_host(base):
         return url
@@ -190,7 +189,7 @@ def load_settings(path: Path | None = None) -> Settings:
 
 
 def load_hotlist_sources(path: Path | None = None) -> list[dict]:
-    """返回 [{board, source}, ...]。"""
+    ""
     p = path or SOURCES_PATH
     cfg = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return list(cfg.get("hotlists") or [])
@@ -201,7 +200,7 @@ def empty_overlay() -> dict:
 
 
 def load_overlay(path: Path | None = None) -> dict:
-    """控制台 overlay：新增 feeds、按 name 覆盖内置字段、disabled 隐藏内置源。"""
+    ""
     p = path or OVERLAY_PATH
     if not p.exists():
         return empty_overlay()
@@ -214,7 +213,7 @@ def load_overlay(path: Path | None = None) -> dict:
 
 
 def apply_overlay(builtin: list[dict], overlay: dict | None) -> list[dict]:
-    """把 overlay 套到 sources.yaml 的 feeds 上（不含 wechat）。"""
+    ""
     ov = overlay or empty_overlay()
     disabled = {str(n) for n in ov.get("disabled") or []}
     repl: dict[str, dict] = {}
@@ -254,7 +253,7 @@ def load_feeds(
     overlay_path: Path | None = None,
     wechat_path: Path | None = None,
 ) -> list[dict]:
-    """返回已展开 {rsshub}/{wewe} 占位的 feed 列表（sources + overlay + wechat）。"""
+    ""
     p = path or SOURCES_PATH
     cfg_settings: Settings | None = None
 
@@ -279,14 +278,14 @@ def load_feeds(
 
 
 def load_targeted(path: Path | None = None) -> list[dict]:
-    """定向采集配置。默认不随全量 collect 启动。"""
+    ""
     p = path or SOURCES_PATH
     cfg = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return [dict(row) for row in (cfg.get("targeted") or [])]
 
 
 def load_bilibili_whitelist(path: Path | None = None) -> dict:
-    """B 站口播白名单。文件不存在则两类都为空。"""
+    ""
     p = path or BILIBILI_PATH
     if not p.exists():
         return {"ups": [], "collections": []}

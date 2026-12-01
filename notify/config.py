@@ -1,4 +1,4 @@
-"""SMTP 与通道开关。密码只走环境变量,不进 settings.toml。"""
+""
 from __future__ import annotations
 
 import os
@@ -55,7 +55,7 @@ def _split_addrs(raw: str) -> tuple[str, ...]:
 
 
 def smtp_from_env(env: dict[str, str] | None = None) -> SmtpConfig | None:
-    """读 FISHNET_SMTP_*。缺 host 视为未配置,返回 None(调度里跳过,不算故障)。"""
+    ""
     src = env if env is not None else os.environ
     host = (src.get("FISHNET_SMTP_HOST") or "").strip()
     if not host:
@@ -72,7 +72,6 @@ def smtp_from_env(env: dict[str, str] | None = None) -> SmtpConfig | None:
     starttls_raw = src.get("FISHNET_SMTP_STARTTLS")
     explicit = starttls_raw is not None and starttls_raw.strip() != ""
     if port == 465:
-        # 465 是隐式 SMTPS。STARTTLS=1 会改走明文 SMTP(),163/QQ 立刻断开。
         use_ssl = True
         starttls = False
     elif explicit:
@@ -105,7 +104,7 @@ def load_notify_config(
     settings=None,
     env: dict[str, str] | None = None,
 ) -> NotifyConfig:
-    """settings.toml 的 [notify] + 环境变量。"""
+    ""
     from core.settings import load_settings
 
     cfg = settings or load_settings()
@@ -138,7 +137,7 @@ def resolve_edition_dir(
     edition: str | None = None,
     directory: Path | None = None,
 ) -> Path | None:
-    """--dir 优先,其次 --edition,否则取最新一期目录名。"""
+    ""
     if directory is not None:
         dest = Path(directory)
         return dest if dest.is_dir() else None

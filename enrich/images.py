@@ -1,4 +1,4 @@
-"""配图管道:从微信 / 华尔街见闻 / 知乎收候选,启发式去噪,出报时 LLM 挑 1–3 张并下载。"""
+""
 from __future__ import annotations
 
 import base64
@@ -174,7 +174,7 @@ def harvest_og_image(html: str, *, page_url: str = "") -> list[dict]:
 
 
 def is_printable_photo(width: int, height: int) -> bool:
-    """表情包/贴纸通常几十像素;报纸配图短边至少要能印清。"""
+    ""
     try:
         return min(int(width), int(height)) >= MIN_PRINT_SIDE
     except (TypeError, ValueError):
@@ -224,7 +224,7 @@ def pick_images(
     max_keep: int = MAX_KEEP,
     llm_fn=None,
 ) -> list[dict]:
-    """先按 URL 去噪,再挑 keep 下标;失败或没 Key 走启发式。"""
+    ""
     return select_photos(
         title, body, prune_candidates(candidates), max_keep=max_keep, llm_fn=llm_fn
     )
@@ -238,7 +238,7 @@ def select_photos(
     max_keep: int = MAX_KEEP,
     llm_fn=None,
 ) -> list[dict]:
-    """对已下载/已去噪的候选挑 1–3 张。有像素时走 Visual,否则只看 URL 文本。"""
+    ""
     if not photos:
         return []
     if llm_fn is not None:
@@ -282,7 +282,7 @@ def image_markdown(refs: list[dict]) -> str:
 
 
 def save_image_bytes(data: bytes, dest_dir: Path) -> dict | None:
-    """把字节写成 JPEG/PNG,返回相对路径与宽高。webp 转 JPEG。"""
+    ""
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -331,7 +331,7 @@ def image_size(path: Path) -> tuple[int, int]:
 
 @dataclass
 class ImageMaterializer:
-    """出报时把候选下载到期次 images/,并生成 Markdown。"""
+    ""
 
     dest: Path
     fetcher: object | None = None

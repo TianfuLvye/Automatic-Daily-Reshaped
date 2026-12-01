@@ -1,9 +1,4 @@
-"""收网:出一期早报 / 晚报。
-
-每个版面独立生成,单版失败写成「本栏目今日无数据」,绝不阻断出报。
-成功写入 digest 后才 mark used_in,保证早报出现过的内容不进晚报。
-在热榜/订阅之前跑两阶段打分,写出头版、深度阅读、今日一问。
-"""
+""
 from __future__ import annotations
 
 import json
@@ -144,7 +139,6 @@ def _run_subscriptions(
         unused_only=True,
         max_per_collector=4,
     )
-    # 头版抢走的条目仍留在订阅目录里,只是不重复印全文。
     md = render_subscriptions_md(items, window_hours=48, already=already, images=images)
     hashes = [
         it.content_hash
@@ -162,7 +156,7 @@ def _run_subscriptions(
 
 
 def _run_oral(prepared, *, images=None) -> SectionResult:
-    """口播栏优先写出。有正文的滴灌稿必须进这一栏，不能改占位。"""
+    ""
     from core.text import newspaper_body
 
     items = [slot.item for slot in prepared.slots if newspaper_body(slot.item)]
@@ -245,11 +239,7 @@ def produce_edition(
     catalog_dir: Path | None = None,
     oral_targets: list | None = None,
 ) -> EditionResult:
-    """出一期报纸。只要有一个内容版面成功(或体检页写出)就落盘。
-
-    `deadline_minutes` 是硬约束:超时的版面改占位,体检页尽量保留。
-    口播栏在时限之前写出:滴灌稿有正文就必须进 digest,游标见报后才前进。
-    """
+    ""
     load_env_file()
     eid = edition_id_for(kind, now=now)
     settings = load_settings()
