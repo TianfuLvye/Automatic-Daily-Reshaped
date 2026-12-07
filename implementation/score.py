@@ -4,8 +4,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
 from .SL import find_similar_articles
-from .article import Article
-from .utils import model
+from .utils import model, Article
 
 
 class AIScoreFormat(BaseModel):

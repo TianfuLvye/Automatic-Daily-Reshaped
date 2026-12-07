@@ -4,8 +4,7 @@ import sqlite3
 
 import sqlite_vec
 
-from .article import Article
-from .utils import embedding
+from .utils import embedding, Article
 
 
 def open_database() -> sqlite3.Connection:

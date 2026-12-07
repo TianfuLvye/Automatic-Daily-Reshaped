@@ -1,9 +1,8 @@
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from .article import Article
 from .webtools import zhihu, xhs, weibo, bilibili, x
-from .utils import model
+from .utils import model, Article
 
 
 class AIScoreFormat(BaseModel):
