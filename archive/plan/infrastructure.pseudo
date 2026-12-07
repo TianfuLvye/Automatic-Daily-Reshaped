@@ -1,0 +1,55 @@
+# infrastructure/ 提供网络请求、模型调用、语音识别、文件操作、时间和日志功能。
+# 对应代码分别放在 http.py、models.py、speech.py、files.py、clock.py、logging.py。
+# 程序入口创建这些对象，供其他模块共用，并在程序结束时统一关闭连接等资源。
+
+record HttpDocument:
+    requested_url: str
+    final_url: str
+    media_type: str
+    body: bytes
+    fetched_at: UTCDateTime
+
+service HttpGateway:
+    def fetch(url: str, deadline: UTCDateTime) -> HttpDocument:
+        # 通过 httpx 发送请求，设置超时时间，并按配置控制对同一来源的访问间隔和权限。
+        # 请求失败、超过截止时间或响应内容类型不符合要求时，立即报告异常。
+        return fetch_and_validate_response(url, deadline)
+
+    def canonical_identity(url: str) -> str:
+        # 通过 urllib.parse 解析链接，再按平台规则整理为文章标识，保留协议、端口和区分内容所需的参数。
+        return normalize_by_platform_rules(url)
+
+record ModelRequest:
+    model: str
+    system_prompt: str
+    user_content: str
+    parameters: dict[str, JsonValue]
+
+service ModelGateway:
+    def generate_text(request: ModelRequest, deadline: UTCDateTime) -> str:
+        # 发送模型请求，检查响应是否有效；模型返回空内容时立即报错。
+        return validated_model_text(request, deadline)
+
+    def generate_structured[T](request: ModelRequest, schema: type[T], deadline: UTCDateTime) -> T:
+        # 使用 JSON 库解析模型响应，再通过 Pydantic 检查字段和类型，结果必须符合传入的 schema。
+        return parse_and_validate_response(request, schema, deadline)
+
+service SpeechGateway:
+    def transcribe(audio_file: Path, deadline: UTCDateTime) -> str:
+        # 检查音频文件是否有效，调用配置指定的语音识别服务，并检查返回的转写文字。
+        return validated_transcript(audio_file, deadline)
+
+service ArtifactFiles:
+    def task_directory(task_id: TaskId) -> Path: ...
+    def write_manifest(directory: Path, manifest: ArtifactManifest) -> None: ...
+    def verify_manifest(directory: Path, manifest: ArtifactManifest) -> None: ...
+    def promote(directory: Path, edition_key: str, task_id: TaskId) -> Path:
+        # 通过重命名，将已检查的完整报纸目录移到正式位置，源目录和目标目录必须位于同一文件系统。
+        # 如果目标目录已经存在，检查其中的文件清单：任务和清单相同就返回已有目录，有冲突就报错。
+        return checked_atomic_directory_move(directory, edition_key, task_id)
+
+service Clock:
+    def now() -> UTCDateTime: ...
+
+# interfaces/bootstrap.py 负责创建这些对象，并通过参数传给需要它们的模块。
+# 程序入口设置日志格式，记录任务编号、出错步骤和具体原因，写入日志前隐藏密钥。

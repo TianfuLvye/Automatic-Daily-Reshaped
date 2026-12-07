@@ -1,0 +1,63 @@
+# collect/ 只负责取得和整理内容。调用者传入订阅、上次完整榜单和已刊登节目位置。
+# 返回 Article、HotlistRecord、Episode 列表；原始响应、查询和错误交给日志及原始材料文件保存。
+
+async def collect_news(settings, subscriptions, last_hotlists, last_episodes):
+    queries = await make_queries(settings.topics, settings.reading_requirements, settings.search)
+    # 查询模型使用 LangChain 结构化输出 list[str]，加入站点、语言和覆盖当天的日期条件。
+    # 实际查询长度限制为 1 到 128 个字符，数量受配置限制。
+    results = await bounded_gather(search(q) for q in queries, limit=settings.concurrency)
+    feeds = await bounded_gather(read_subscription(s) for s in subscriptions, limit=settings.concurrency)
+    articles, hotlists, episodes = await prepare(results + feeds, last_hotlists, last_episodes, settings)
+    return articles, hotlists, episodes
+
+async def prepare(results, last_hotlists, last_episodes, settings):
+    articles, hotlists, episodes = [], {}, []
+    for source, items in source_lists(results):
+        if source.kind == HOTLIST:
+            hotlists[source.id] = complete_hotlist(items, last_hotlists.get(source.id), now())
+            continue
+        if source.kind == COLLECTION:
+            listing = read_episode_order(items)
+            episodes.extend(listing)
+            items = next_items(listing, last_episodes.get(source.id))
+        for item in items:
+            body = await read_body(item, choose_reader(item, settings))
+            require(valid_title_body_and_source(item, body))
+            articles.append(make_article(item, body, source))
+    return articles, hotlists, episodes
+
+async def search(query):
+    # httpx POST /v1/tools/search，Bearer 认证；JSON 参数包含 query、count、need_content。
+    response = await http.post(search_url, json=search_parameters(query))
+    response.raise_for_status()
+    return response.json()["results"]
+
+async def read_body(item, method) -> Markdown:
+    if method == FEED_TEXT:
+        return item.full_text
+    if method == WEB_FETCH:
+        # DeepSeek Fetch 的 JSON 请求包含 url，响应 content 为 Markdown。
+        response = await http.post(fetch_url, json={"url": item.original_url})
+        response.raise_for_status()
+        return response.json()["content"]
+    if method == LOCAL_EXTRACT:
+        return trafilatura_and_lxml_extract(await download(item.original_url))
+    if method == OCR:
+        # 文件通过 multipart 上传到 /v1/tools/ocr，使用 text_recognition，保留响应与页码信息。
+        pages = await recognize(await download(item.original_url), purpose="text_recognition")
+        require(no_error_and_all_pages_finished(pages))
+        return await normalize_ocr_text(pages)
+    if method == VIDEO:
+        # yt-dlp 下载音频，ffmpeg 转换，语音服务转写，LangChain 根据原文整理口播正文。
+        transcript = await transcribe(await download_audio(item.original_url))
+        return await structure_transcript(transcript)
+    raise InvalidMaterialType(method)
+
+# prepare 在请求前根据订阅设置、完整 Feed 正文和材料类型确定 method。
+# 搜索摘要用于发现文章；全文采用原始网页或文件的实际正文。需要 OCR 规范化时保留识别原文。
+# Mistune 处理 Markdown，检查标题、有效正文和出处，保留引用、代码、图片与原始链接。
+# 同一原文规范链接采用相同 identity；content_hash 在整理完成后按内容计算，排除编号和采集时间。
+# hotlists 保存每个订阅的观察时间和记录列表，空列表也更新 Subscription.collection_info。
+# 合集先读取最新节目列表，核对上次刊登节目编号，再准备顺序上的下一集，目录变化无法对应时报错。
+# 最终调用 Article(...) 时附带 ArticleSource；数据库保存及节目正文关联由调用者完成。
+# bounded_gather 使用 asyncio.TaskGroup 和 Semaphore，任一请求失败立即向调用者报告异常。

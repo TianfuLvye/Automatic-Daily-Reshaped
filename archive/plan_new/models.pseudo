@@ -1,0 +1,112 @@
+# ID 使用 UUID，DateTime 保存带时区的时间，Markdown 保存完整正文，JSON 使用标准库解析。
+# Article、Assessment 和已保存的 EditionEntry 保留原值；正文变化时新增 Article 记录。
+enum Section: HEADLINE, DEEPREAD, CRITICAL, SUBSCRIPTIONS, HOTLIST, ORAL, LEDE, HEALTH
+
+record Subscription:
+    id: ID
+    name: str
+    kind: enum(RSS, HOTLIST, CREATOR, COLLECTION)
+    address: str
+    enabled: bool
+    interval_minutes: int
+    rules: JSON                         # 标题包含与排除规则、全文数量上限、指定栏目、采集方式。
+    collection_info: JSON               # 上次完整热榜的观察时间和全部编号，空榜单也更新。
+
+# 采集函数返回 Article，sources 附带发现关系；存储时拆到 articles 和 article_sources。
+# identity 统一使用平台固定内容编号或规范原文地址，包含平台名称；RSS 与搜索保留原文身份。
+record Article:
+    id: ID | None                       # 采集时为空，数据库保存后分配编号。
+    identity: str                       # 同一篇文章的不同正文版本使用相同 identity。
+    content_hash: str                    # 对标题、Markdown 正文、作者、出处、时间和图片计算 SHA-256。
+    title: str
+    body: Markdown
+    author: str | None
+    source_name: str
+    original_url: str
+    published_at: DateTime | None
+    collected_at: DateTime
+    kind: enum(ARTICLE, ORAL)
+    images: list[dict]                  # 每张图片包含 url、caption、alt，排版时下载。
+    sources: list[ArticleSource]
+
+record ArticleSource:
+    article_id: ID | None
+    source_key: str                      # 订阅使用 subscription:<id>，搜索使用 search:<实际查询>。
+    subscription_id: ID | None
+    discovered_at: DateTime
+    details: JSON                       # 搜索相关性、原始材料路径、OCR 页码或视频时间等来源信息。
+
+# 模型仅返回 interest 至 unfamiliar；id、article_id、review_hash 和 evaluated_at 由程序填写。
+# 四项分数范围均为 0 到 10，reason 给出一段综合评价。
+record Assessment:
+    id: ID
+    article_id: ID
+    review_hash: str                     # 由实际正文、模型条件、提示词、偏好及反馈样例共同计算。
+    interest, value, depth, completeness: float
+    reason: str
+    suggested_section: Section
+    event: str | None                    # 描述具体事件；一般性文章允许为空。
+    excluded: bool
+    unfamiliar: bool
+    evaluated_at: DateTime
+
+# Edition 统一保存一期报纸。完成选稿后即保存 entries，排版完成后填写 files 和 published_at。
+# entries 的具体正文和评分通过编号关联；settings 只保存本期相关公开配置与提示词。
+record Edition:
+    id: ID
+    edition_key: str
+    cutoff_at: DateTime | None           # 历史导入缺少这个字段时允许为空，新报纸必须填写。
+    settings: JSON
+    entries: list[EditionEntry]
+    selection_notes: JSON                # 事件组、候选处理理由和未入选原因，保存在本期记录中。
+    files: dict[str, Path]               # HTML、PDF、JSON 等正式文件路径。
+    published_at: DateTime | None
+
+record EditionEntry:
+    id: ID
+    edition_id: ID | None                # 保存期次时填写，选稿计算期间允许为空。
+    section: Section
+    position: int
+    role: enum(STORY, HOTLIST, REFERENCE, NOTE)
+    article_id: ID | None                # STORY 使用具体的不可变文章记录。
+    assessment_id: ID | None
+    hotlist_id: ID | None                # HOTLIST 使用已保存的热榜条目。
+    target_entry_id: ID | None           # REFERENCE 指向本期 STORY。
+    episode_id: ID | None                # 连载全文对应的节目编号。
+    body: Markdown | None               # NOTE 保存综述或系统说明文字。
+    scores: JSON                        # 本期各项分数与总分，时效性、关键词和热度在每期重新计算。
+    related_article_ids: list[ID]        # 同一事件的其他报道，供版面显示标题和出处。
+
+record Feedback:
+    id: ID
+    entry_id: ID                         # 指向真实刊登的全文条目，取得当时阅读的 Article。
+    label: enum(USEFUL, USELESS)
+    comment: str
+    recorded_at: DateTime
+
+# 每次完整热榜都保留观察时间，相邻观察的外部编号集合用于判断新上榜。
+record HotlistRecord:
+    id: ID | None
+    subscription_id: ID
+    external_id: str
+    observed_at: DateTime
+    title, original_url: str
+    rank: int
+    heat: float | None
+    is_new: bool
+
+record Episode:
+    id: ID | None
+    subscription_id: ID                 # 合集订阅本身表示这部连载。
+    external_id: str                     # 平台的固定节目编号，目录顺序变化时据此核对。
+    position: int
+    article_id: ID | None                # 轮到这一集、取得正文并保存后填写。
+
+# 每个报纸与收件人只保留一条发送记录。UNKNOWN 和 SENT 均停止自动发送。
+record Delivery:
+    id: ID
+    edition_id: ID
+    recipient, message_id: str
+    state: enum(PENDING, SENDING, SENT, FAILED, UNKNOWN)
+    sent_at: DateTime | None
+    error: str | None

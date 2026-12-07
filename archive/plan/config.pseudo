@@ -1,11 +1,12 @@
-# config/ 读取配置，并检查配置有没有写错。
-# 代码和配置分到 models.py、load.py、settings.toml、selection.toml。
-# 用 Pydantic 检查配置，用 pydantic-settings 读取环境变量和 .env。
+# config/ 读取运行配置，发现字段拼错、数值超出范围或规则冲突时立即报错。
+# models.py 定义配置字段，load.py 读取配置文件。
+# settings.toml 保存运行设置，selection.toml 保存选稿规则。
+# Pydantic 检查字段类型和取值，pydantic-settings 负责读取环境变量和 .env。
 
 record SourceRules:
     include_title_pattern: str | None
     exclude_title_pattern: str | None
-    subscription_priority: float    # 订阅栏目按来源依次选择文章，这个值决定先选择哪个来源。
+    subscription_priority: float    # 决定订阅栏目从各个来源选择文章的先后顺序。
     max_articles_per_edition: int
 
 record RankingWeights:
@@ -16,20 +17,20 @@ record RankingWeights:
     heat: float
 
 record RankingPolicy:
-    candidate_hours: int
-    coarse_limit: int
+    candidate_hours: int             # 候选文章的时间范围，单位为小时。
+    coarse_limit: int                # 初步筛选后最多保留多少篇文章参加评审。
     weights: RankingWeights
-    freshness_half_life_hours: float
+    freshness_half_life_hours: float # 文章发布后，每经过这么多小时，时效性得分减半。
     evaluation_mode: enum(MODEL, RULES)
-    exploration_count: int
+    exploration_count: int           # 为平时较少阅读的主题预留多少篇文章。
     minimum_score: float
     minimum_body_chars: int
-    evaluator_fingerprint: Digest
+    evaluator_fingerprint: Digest    # 根据评审算法、模型、提示词和参数计算，用于判断已有评分是否还能使用。
 
 record SectionRule:
     section: Section
     max_entries: int
-    pinned_subscription_ids: tuple[SubscriptionId, ...]
+    pinned_subscription_ids: tuple[SubscriptionId, ...] # 指定需要在这个栏目安排文章的订阅。
     minimum_body_chars: int
 
 record PublicationPolicy:
@@ -62,7 +63,7 @@ record Secrets:
 record RuntimeConfig:
     database_url: str
     data_root: Path
-    work_root: Path                # 中间文件写在项目自己的 tmp/ 目录里。
+    work_root: Path                # 保存下载和排版过程中的中间文件，使用项目内的 tmp/ 目录。
     service_urls: dict[str, HttpUrl]
     publication: PublicConfigSnapshot
     secrets: Secrets
@@ -74,6 +75,6 @@ def load_config(project_root: Path) -> RuntimeConfig:
     validate_enabled_services_have_required_credentials(settings)
     return settings
 
-# 字段名拼错、正则写错、栏目重复，或者指定了不存在的订阅，都要报错。
-# 每期保存 PublicConfigSnapshot，便于查看当时使用的配置。
-# Secrets 只交给需要密钥的客户端。每项配置都要找到实际使用它的代码。
+# 加载配置时检查正则表达式、重复栏目和订阅编号，发现错误就终止加载。
+# PublicConfigSnapshot 保存本期实际使用的公开配置，之后重新导出报纸时沿用这份配置。
+# Secrets 保存密钥和密码，传给需要它们的客户端。每个配置字段都需要在对应功能中实际使用。

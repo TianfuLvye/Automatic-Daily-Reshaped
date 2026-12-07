@@ -1,0 +1,73 @@
+# tests/ 检查各项功能，并验证从准备文章到生成报纸、记录刊登结果的完整过程。
+# 测试按 domain/、sources/、content/、selection/、storage/、publication/、delivery/、migration/ 分组运行。
+# 使用 pytest 执行测试，中间文件保存到项目内已被 Git 忽略的 tmp/ 目录。
+# 测试样本使用真实内容，记录原始地址、取得时间和校验值；外部服务测试实际发送请求。
+
+record SourceFixture:
+    original_url: str
+    captured_at: UTCDateTime
+    file: Path
+    digest: Digest
+    media_type: str
+
+test configuration_contract:
+    # 逐项修改配置，检查对应功能是否按新值运行；配置字段、类型或规则无效时，检查是否立即报错。
+    validate_all_policy_fields_and_rejected_values()
+
+test content_contract:
+    # 处理有明确出处的真实 Feed、网页和转写样本，核对正文、图片和版本校验值。
+    fixtures = load_provenanced_rss_html_and_transcript_samples()
+    versions = process_real_samples(fixtures)
+    verify_titles_sources_blocks_images_and_version_digests(versions)
+    verify_quotes_nested_headings_and_code_blocks_survive(versions)
+
+test selection_contract:
+    # 固定真实候选文章、模型、时间和配置，核对每篇文章的选择理由，以及最终栏目安排是否符合规则。
+    result = select_from_saved_real_candidate_snapshot()
+    verify_event_folding_exploration_pinned_sources_and_counts(result)
+    verify_changed_policy_changes_the_corresponding_decision()
+    verify_feedback_is_read_by_versioned_taste_training()
+
+test storage_contract:
+    # 使用真实 SQLite 数据库，检查重复记录限制、刊登事务，以及两个进程同时申请同一期任务的结果。
+    database = create_real_sqlite_database_in_project_work_directory()
+    verify_unique_constraints_and_immutable_versions(database)
+    verify_publication_series_and_delivery_commit_together(database)
+    verify_repeated_commit_returns_the_same_publication(database)
+    verify_two_processes_cannot_claim_the_same_edition(database)
+
+test complete_publication:
+    # 根据真实文章生成本期计划，调用实际排版引擎和 Chromium，生成并检查报纸文件。
+    publication = build_with_real_layout_engine_and_chromium()
+    verify_generated_html_pdf_json_and_manifest(publication)
+    verify_all_blocks_and_continuations_match_the_saved_plan(publication)
+    verify_exported_versions_scores_and_sources(publication)
+
+test failure_and_recovery:
+    # 通过只读输出目录、校验值不匹配的真实文件副本或失效服务地址，实际触发处理错误。
+    # 检查调用者是否收到异常，以及文章刊登状态和连载进度是否保留原值。
+    verify_errors_propagate_and_consumption_state_stays_unchanged()
+    # 在独立进程中执行出报，在文件移入正式目录后、数据库提交前终止进程，再运行恢复命令。
+    verify_recovery_commits_the_original_manifest_exactly_once()
+    verify_stale_claim_token_cannot_commit()
+
+test delivery_contract:
+    # 向配置指定的测试邮箱实际发送邮件，核对服务器回复、Message-ID 和数据库中的投递状态。
+    verify_accepted_rejected_and_interrupted_smtp_results()
+    verify_existing_sent_record_prevents_automatic_duplicate_send()
+    verify_unknown_result_requires_explicit_resolution()
+
+test migration_contract:
+    # 转换真实旧数据库和历史报纸的副本，核对内容及关联关系，再次导入后检查编号和数量是否保持一致。
+    report = migrate_real_legacy_database_and_editions_copy()
+    verify_content_feedback_subscriptions_and_series_relations(report)
+    verify_repeated_import_preserves_identifiers_and_counts()
+
+test live_service_contract:
+    # 根据测试命令指定的服务，实际请求 RSSHub、DailyHotApi、WeWe、模型或语音识别接口。
+    # 任一指定服务连接失败时，将该服务对应的测试记为失败，并报告具体原因。
+    validate_configured_services_with_real_requests()
+
+# 通过实际修改文件权限、触发服务错误或终止进程，验证异常处理和恢复过程。
+# 完整出报测试启动浏览器执行排版，测试命令明确指定运行分组和需要连接的外部服务。
+# 测试报告分别列出规则测试、外部服务测试和完整出报测试的执行数量、通过项及失败原因。

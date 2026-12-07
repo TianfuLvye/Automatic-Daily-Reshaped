@@ -1,0 +1,35 @@
+# 根目录 app.py 创建客户端、连接命令行与定时任务，并组织四个步骤。
+# 使用 filelock 的进程锁，所有出报与独立采集写入命令共用项目 data/ 内的同一个锁文件。
+# 加锁时立即报告已有进程占用；同一进程内部使用 asyncio 并发请求，数据库操作使用短事务。
+
+async def build_edition(edition_key) -> Edition:
+    with process_lock(settings.data_root / "newspaper.lock", timeout=0):
+        edition = storage.get_edition(edition_key)
+        if edition exists and edition.published_at exists:
+            return edition
+        if edition is absent:
+            subscriptions = storage.get_subscriptions()
+            articles, hotlists, episodes = await collect_news(settings, subscriptions, storage.last_hotlists(), storage.last_episodes())
+            storage.save_articles(articles, hotlists, episodes)
+            cutoff = now()
+            candidates = storage.get_candidates(cutoff, settings.candidate_hours)
+            episodes = storage.next_episodes()
+            candidates, notes = eligible_articles(candidates, subscriptions, episodes, settings)
+            feedback = storage.get_feedback_examples(settings.max_feedback_examples)
+            reviews = await review_articles(candidates, feedback, settings, cache=storage.assessments)
+            entries, reasons = await select_news(candidates, reviews, subscriptions, episodes, storage.new_hotlists(cutoff), cutoff, settings)
+            edition = storage.save_edition(edition_key, cutoff, entries, settings, {"filter": notes, "selection": reasons})
+        files = await publication.render(edition, storage.load_articles(edition), storage.load_assessments(edition))
+        return storage.publish(edition.id, files)
+
+async def run_daily(edition_key):
+    edition = await build_edition(edition_key)
+    await send_newspaper(edition.id, storage, settings)
+    return edition
+
+# 再次执行时读取已有文章与评分。选稿尚未保存则重新采集和选稿，候选可以包含新增新闻。
+# 已保存的 Edition 继续采用原条目和相关公开配置重新排版，刊登完成的期次直接返回已有报纸。
+# 发送入口单独取得同一进程锁。发送失败向调用者报告，正式报纸继续保留。
+# APScheduler 在配置时区的早晚时间调用 run_daily；命令行和 FastAPI 使用相同业务函数。
+# 独立采集命令执行 collect_news 与 save_articles；反馈入口根据已刊登全文条目保存 Feedback。
+# 程序入口记录异常并继续向调用者报告，退出时统一关闭 HTTP、数据库和浏览器资源。

@@ -1,8 +1,8 @@
-# storage/ 负责查询和保存数据库里的数据。
-# 代码分到 database.py、tables.py、sources.py、articles.py、selection.py、publications.py、tasks.py。
-# 用 SQLAlchemy 定义表和查询，用 Alembic 修改表结构。
+# storage/ 为其他模块提供数据库查询、保存和事务操作。
+# database.py 管理连接和事务，tables.py 定义表；sources.py、articles.py、selection.py、publications.py、tasks.py 提供对应数据的读写方法。
+# 使用 SQLAlchemy 定义表和查询，通过 Alembic 升级表结构。
 
-# tables.py 保存下面这些表。这里列出字段之间的关系，具体数据库类型用 SQLAlchemy 定义。
+# 下方列出 tables.py 需要定义的表、关联字段和唯一性限制，具体字段类型由 SQLAlchemy 定义。
 table subscriptions: Subscription
 table source_records: SourceRecord
     unique(subscription_id, external_id, payload_digest)
@@ -40,10 +40,10 @@ table delivery_attempts:
 table legacy_identifiers:
     old_content_hash, article_id, version_id
 
-# 用 scoring_time 计算文章发布多久，并据此降低分数。
-# 质量评审结果按正文版本和评审配置保存，重复评审前先查询已有结果。
-# 栏目里的文章引用保存 target_entry_id；数据库另外记录哪些热榜短讯已经刊登。
-# 同一期的目录引用和全文指向同一篇文章，刊登全文时记录文章已经使用。
+# scoring_time 是计算文章发布时长的时间依据，评分时按配置降低较早文章的时效性得分。
+# 保存评审结果时记录对应的正文版本和评审配置，再次评审前查询是否已有符合条件的结果。
+# 目录条目通过 target_entry_id 指向本期全文稿件；热榜短讯另外记录刊登情况。
+# 全文稿件刊登后，将对应文章记为已刊登；同一期的目录条目继续引用这篇全文。
 
 service ArticlesRepository:
     def save_immutable_version(version: ArticleVersion) -> ArticleVersion: ...
@@ -52,7 +52,7 @@ service ArticlesRepository:
 
 service TasksRepository:
     def claim_build(request: BuildRequest, config: PublicConfigSnapshot, now: UTCDateTime) -> BuildContext:
-        # 在事务里创建任务并记下哪个进程执行。已经有进程执行这期任务时就报错。
+        # 在同一次事务中创建任务、记录执行进程并分配 claim_token；同一期已有运行任务时立即报错。
         return insert_task_and_allocate_claim_token(request, config, now)
 
     def require_current_claim(task_id: TaskId, claim_token: int) -> None: ...
@@ -69,8 +69,8 @@ service PublicationRepository:
 
 service SeriesRepository:
     def advance_checked(advances: tuple[SeriesAdvance, ...]) -> None:
-        # 检查上次刊登的节目是否仍是 expected_previous_episode_id。
-        # 对不上就报告错误，本次刊登相关的数据库修改一起撤销。
+        # 核对数据库中的上次刊登节目是否与选稿时记录的 expected_previous_episode_id 相同。
+        # 如果连载进度已经发生变化，立即报错，并撤销本次刊登事务中的全部修改。
         update_positions_with_expected_previous_value(advances)
 
 service Storage:
@@ -78,9 +78,9 @@ service Storage:
     feedback, plans, tasks, publications, series, deliveries
 
     def transaction() -> Transaction:
-        # 使用 SQLAlchemy 管理事务。出错后撤销这次事务的修改，再把异常交给调用者。
+        # 通过 SQLAlchemy 管理事务，全部操作完成后提交；发生异常时撤销本次修改，并向调用者报告异常。
         return sqlalchemy_transaction_context()
 
-# 查询结果使用 domain/ 的数据类型，其他目录通过这些数据访问查询结果。
-# 这里还提供采集统计、运行检查、候选文章、历史报纸和阅读反馈的查询方法。
-# 网络请求和排版结束后，再开启短事务保存结果，避免长时间占用数据库。
+# 查询方法返回 domain/ 中定义的数据结构，调用者通过这些结构读取结果。
+# 同时提供采集统计、任务运行情况、候选文章、历史报纸和阅读反馈的查询方法。
+# 网络请求和排版完成后才开启事务保存结果，缩短数据库事务持续的时间。

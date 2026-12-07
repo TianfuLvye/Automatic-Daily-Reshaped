@@ -1,6 +1,6 @@
-# interfaces/ 接收命令行、管理页面和定时任务的请求，调用对应功能。
-# 代码分到 bootstrap.py、cli.py、web.py、scheduler.py、tasks.py，页面文件放进 static/。
-# 当前 main.py、console/ 和 scheduler/ 中处理程序入口的代码移到这里。
+# interfaces/ 提供命令行、管理页面和定时任务入口，将输入交给对应功能处理。
+# bootstrap.py 创建应用对象，cli.py 处理命令行，web.py 提供管理接口，scheduler.py 安排定时任务，tasks.py 记录任务执行情况。
+# 页面文件放在 static/，现有 main.py、console/ 和 scheduler/ 中对应的入口代码移入这里。
 
 record Application:
     config: RuntimeConfig
@@ -16,17 +16,17 @@ record Application:
 
 def bootstrap(project_root: Path) -> Application:
     config = load_config(project_root)
-    # 创建数据库连接、HTTP 客户端，以及模型、语音、图片和排版对象，再传给使用它们的代码。
-    # 程序结束或发生异常时，统一关闭连接、浏览器和文件。
+    # 根据配置创建数据库连接、HTTP 客户端和各项处理服务，再将它们传给需要使用的模块。
+    # 程序结束时统一关闭连接、浏览器和文件，发生异常退出时也执行清理。
     return assemble_application(config)
 
 service TaskRunner:
     def run[T](task_id: TaskId, operation: Callable[[], T]) -> T:
-        # 执行任务。出错时保存异常类型和出错步骤，再把异常交给调用者。
-        # 各个功能自己检查错误，入口负责把错误记录下来。
+        # 调用 operation 执行任务，发生异常时保存任务编号、异常类型和具体出错步骤，再向调用者报告异常。
+        # 各项功能在发现错误的位置报告异常，TaskRunner 统一记录任务执行失败的信息。
         return execute_and_record_failure_then_reraise(task_id, operation)
 
-# cli.py 读取命令行参数，然后调用对应功能。
+# cli.py 读取并检查命令行参数，再调用下面各条命令对应的功能。
 command collect(subscription_ids): app.collection.collect_each(subscription_ids)
 command enrich(record_ids): app.content.prepare_each(record_ids)
 command transcript(video_url): app.content.prepare_video_url(video_url)
@@ -43,7 +43,7 @@ command stats(): print_database_counts_and_publication_statistics()
 command console(): start_management_http_app(app)
 command serve(): start_scheduler(app)
 
-# web.py 用 FastAPI 检查请求参数，把参数错误、任务冲突等异常转换成对应的 HTTP 错误。
+# web.py 通过 FastAPI 检查请求参数，将参数无效、同一期任务冲突等错误转换为对应的 HTTP 错误响应。
 route POST /subscriptions/detect: app.subscriptions.detect(request.address)
 route POST /subscriptions: app.subscriptions.save(request.draft)
 route PATCH /subscriptions/{id}: app.subscriptions.update(id, request.changes)
@@ -53,7 +53,7 @@ route GET /health: read_task_and_source_health()
 route GET /publications: app.storage.publications.list_published()
 route GET /publications/{id}: app.storage.publications.get(id)
 
-# scheduler.py 用 APScheduler 按时间调用采集、出报和邮件发送等功能。
+# scheduler.py 通过 APScheduler 按订阅间隔和配置中的时间执行采集、正文整理、出报及邮件发送。
 schedule subscription.interval: run_collection_task(subscription.id)
 schedule enrich_interval: run_content_preparation_task()
 schedule wewe_refresh_times: run_wechat_refresh_task()
@@ -61,5 +61,5 @@ schedule morning_time: run_publication_task(today_am)
 schedule evening_time: run_publication_task(today_pm)
 schedule pending_delivery_interval: run_pending_delivery_tasks()
 
-# 定时任务和命令行都通过 TaskRunner 执行，数据库检查同一期是否已有任务运行。
-# 程序启动时读取配置，检查服务地址和需要的密钥，再启动命令行、管理页面或调度器。
+# 定时任务和命令行共用 TaskRunner 记录执行结果，出报时通过数据库检查同一期是否已有运行任务。
+# 启动入口时读取并检查配置，确认服务地址和所需密钥已配置，再启动对应的命令行、管理页面或调度器。

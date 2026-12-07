@@ -1,0 +1,38 @@
+# 根目录 config.py 用一个 Pydantic Settings 对象读取 TOML、环境变量和 .env。
+# rules 与下面的 dict 字段在实际实现中声明明确的 Pydantic 字段，并拒绝未知配置名。
+record Settings:
+    topics, excluded_topics: list[str]
+    reading_requirements: str
+    candidate_hours: int
+    max_review_articles: int
+    max_feedback_examples: int
+    minimum_score: float
+    exploration_count: int
+    weights: dict[str, float]            # interest、value、depth、completeness、freshness、keyword、heat。
+    freshness_half_life_hours: float
+    unknown_time_score: float
+    keywords: list[str]
+    sections: dict[Section, dict]        # title、min_entries、max_entries、minimum_body_chars。
+    search: dict                         # 是否启用、查询数量、结果数量、站点和语言范围。
+    models: dict                         # 查询、评审、事件归并、转写和综述使用的模型及参数。
+    concurrency: int
+    timezone: str
+    morning_time, evening_time: LocalTime
+    template_set: str
+    max_images_per_story: int
+    recipients: list[str]
+    sender: str
+    attach_pdf: bool
+    max_attachment_bytes: int
+    database_url: str
+    data_root, work_root: Path           # 正式数据位于 data/，中间文件位于项目内已忽略的 tmp/。
+    service_urls: dict[str, HttpUrl]
+    credentials: dict[str, SecretStr]
+
+def load_settings() -> Settings:
+    settings = Settings()
+    require(valid_ranges_regexes_sections_and_weights(settings))
+    return settings
+
+# 七项权重非负且总和为 1；栏目限制、服务凭据和订阅指定栏目在启动时检查。
+# 提示词由代码读取对应文件。Edition.settings 记录相关公开值，密钥仅交给实际客户端。

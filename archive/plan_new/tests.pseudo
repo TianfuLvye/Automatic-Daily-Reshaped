@@ -1,0 +1,28 @@
+# pytest 使用保留出处的真实新闻和真实 SQLite 数据库，外部服务测试实际发送请求。
+# 测试中间文件放在项目内已忽略的 tmp/，报告区分实际执行的本地与外部服务测试。
+
+test collection:
+    # 实际取得 RSS、搜索网页、OCR 和视频正文，核对标题、完整正文、出处和格式。
+    # 对照真实前后榜单判断新上榜，检查合集变化后的下一集选择和正常空榜单。
+    check_real_sources_and_materials()
+
+test database:
+    # 同一文章多来源关联、相同正文去重、正文更新保留旧记录、评分与稿件外键正确。
+    check_saved_articles_sources_feedback_and_editions()
+
+test model_review:
+    # 真实模型返回合法分数；跨期相同输入复用评分，正文、偏好、反馈或模型改变后重新评分。
+    # 使用无效服务地址实际触发错误，确认错误向调用者报告。
+    check_real_model_outputs_and_review_cache()
+
+test selection:
+    # 用真实候选和评分调用 CP-SAT，检查栏目、来源、事件、连载和陌生主题约束。
+    # 覆盖高分报道不适合栏目、同事件另一篇适合的情况，确认由求解结果选出代表文章。
+    # 使用互相冲突的真实规则，确认报告相关约束；核对各项得分和未入选原因。
+    check_solver_results_and_conflicts()
+
+test complete_edition:
+    # 从真实来源到 HTML、PDF，检查条目、续篇、页数、JSON 和附件，真实发送到测试邮箱。
+    # 使输出目录只读触发失败，确认未标记刊登；再次执行已选稿期次，验证原稿件重新排版。
+    # 验证同一期重复执行返回已有报纸，进程锁互斥，邮件 UNKNOWN 停止自动发送。
+    check_real_publication_and_email()

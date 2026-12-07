@@ -1,0 +1,58 @@
+# storage/ 使用 SQLite 与 SQLAlchemy。十张表保存下面的业务记录，JSON 附加信息作为字段保存。
+table subscriptions: Subscription
+table articles: Article excluding sources
+    unique(identity, content_hash)
+table article_sources: ArticleSource
+    unique(article_id, source_key)
+table assessments: Assessment
+    unique(article_id, review_hash)
+table editions: Edition excluding entries
+    unique(edition_key)
+table edition_entries: EditionEntry
+    unique(edition_id, section, position)
+table feedback: Feedback
+table hotlist_records: HotlistRecord
+    unique(subscription_id, observed_at, external_id)
+table episodes: Episode
+    unique(subscription_id, external_id)
+table deliveries: Delivery
+    unique(edition_id, recipient)
+
+def save_articles(articles, hotlists, episodes):
+    with transaction():
+        for article in articles:
+            saved = insert_or_get_article(article.identity, article.content_hash, article)
+            save_sources(saved.id, article.sources)
+        save_hotlists(hotlists)
+        # ArticleSource.details 保存 episode_external_id，按订阅与节目编号关联刚保存的正文。
+        save_episodes(episodes, articles)
+    return get_saved_articles(articles)
+
+def get_candidates(cutoff, hours) -> list[Article]:
+    # 选取 [cutoff-hours, cutoff) 内的内容，发布时间缺失时使用 collected_at。
+    # 每个 identity 采用当前最新正文记录，排除已经刊登全文的 identity，再加入未刊登的连载下一集。
+    return query_articles_and_sources(cutoff, hours)
+
+def save_edition(key, cutoff, entries, settings, notes) -> Edition:
+    with transaction():
+        validate_entry_foreign_keys_and_roles(entries)
+        return insert_edition_and_entries(key, cutoff, entries, public_values(settings), notes)
+
+def publish(edition_id, files) -> Edition:
+    with transaction():
+        edition = get_edition(edition_id)
+        if edition.published_at exists:
+            return edition
+        require(all_required_files_exist(files))
+        require(story_identities_are_unused_elsewhere(edition))
+        require(selected_episodes_are_still_next(edition))
+        update_edition(edition_id, files=files, published_at=now())
+        create_deliveries(edition_id, edition.settings.recipients)
+    return get_edition(edition_id)
+
+# 刊登查询统一关联 editions.published_at，选稿已保存的条目在刊登成功后才计为已使用。
+# 全文按 identity 去重；短讯按订阅与 external_id 去重；目录和相关链接各自保留角色。
+# 连载进度由已刊登条目中的 episode_id 查询，按最近刊登的固定节目编号在当前合集寻找下一集。
+# 普通日志记录运行错误，事务在异常处撤销本次数据库修改并继续报告异常。
+# Alembic 升级表结构；独立导入脚本将旧数据写入这十张表，旧编号映射保存在迁移文件中。
+# 历史报纸使用 Edition 与 EditionEntry，缺失的历史评分、截止时间或文件信息允许为空。

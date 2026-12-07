@@ -1,0 +1,39 @@
+# publication/ 读取 Edition 固定条目、对应 Article 与 Assessment，生成报纸并发送邮件。
+# 配图通过 httpx 下载、Pillow 检查，Markdown 使用现成库解析，分页交给 newspaper-layout。
+
+async def render(edition, articles, assessments) -> dict[str, Path]:
+    directory = new_work_directory(edition.edition_key)
+    images = await download_images(articles, edition.settings.max_images_per_story, directory)
+    html, unplaced, page_count = layout_newspaper(edition.entries, articles, assessments, images, edition.settings)
+    require(unplaced is empty and page_count > 0)
+    files = write_html_markdown_json(html, edition, articles, assessments, directory)
+    files["pdf"] = await playwright_export_pdf(files["html"])
+    # 检查 HTML 中所有条目和续篇标识，PDF 文件非空且可打开，页数与排版页数一致。
+    validate_output(edition.entries, html, files, page_count)
+    # 工作目录与正式目录位于同一文件系统，用完整目录重命名移动。
+    # 上次遗留的未刊登目录先移入项目工作目录，再放入本次结果；正式刊登的目录保留。
+    return promote_directory(directory, edition.edition_key)
+
+async def send_newspaper(edition_id, storage, settings):
+    with process_lock(settings.data_root / "newspaper.lock", timeout=0):
+        edition = storage.get_edition(edition_id)
+        require(edition.published_at exists)
+        for delivery in storage.get_deliveries(edition_id):
+            if delivery.state == SENDING:
+                storage.set_delivery(delivery.id, UNKNOWN, error="上次发送中断")
+                raise SendResultUnknown(delivery.id)
+            if delivery.state in (SENT, UNKNOWN):
+                continue
+            if delivery.state == FAILED:
+                raise SendFailed(delivery.error)
+            message = compose_email(edition, delivery, settings.credentials)
+            storage.set_delivery(delivery.id, SENDING)
+            # email 标准库构建邮件并检查附件大小；smtplib 在独立线程中发送。
+            # 服务器接受记 SENT；明确拒收记 FAILED；内容发出后确认丢失记 UNKNOWN。
+            outcome, error = await send_smtp(message)
+            storage.set_delivery(delivery.id, outcome, sent_at=now() if outcome == SENT else None, error=error)
+            require(outcome == SENT, error)
+
+# compose_email 使用本期保存的公开发送设置和固定 Message-ID，密钥读取当前运行环境。
+# FAILED 通过明确的重新发送命令改回 PENDING；UNKNOWN 经人工核查后才能明确操作。
+# 完整刊登后的 PDF 重新导出另存文件，发送和导出均使用已保存条目对应的文章内容。

@@ -1,0 +1,90 @@
+# selection/ 负责评分、事件归并和栏目选择，输入为文章、来源、节目、反馈和配置。
+# 评分缓存通过传入的 cache 查询和保存；选稿函数本身只计算并返回 EditionEntry 与选稿说明。
+
+async def review_articles(articles, feedback, settings, cache) -> dict[ID, Assessment]:
+    prompt = read_review_prompt()
+    model = create_model(settings.models.review, retries=0)
+    # 输入由标题、完整正文、出处、阅读要求和固定数量的真实反馈摘录组成，模型参数明确列出。
+    # 使用标准 JSON 序列化后计算 review_hash，排除期次、当前时间、采集时间和文章数据库编号。
+    async def review(article):
+        messages = review_messages(article, feedback, settings, prompt)
+        review_hash = sha256(canonical_json(messages, settings.models.review, assessment_schema))
+        saved = cache.find(article.id, review_hash)
+        if saved exists:
+            return saved
+        # assessment_schema 只声明 Assessment 中需要模型返回的字段，Pydantic 检查四项分数与分类。
+        result = await model.with_structured_output(assessment_schema).ainvoke(messages)
+        return cache.save(Assessment(id=new_id(), article_id=article.id, review_hash=review_hash, **result.fields, evaluated_at=now()))
+    return index_by_article(await bounded_gather(review(a) for a in articles, limit=settings.concurrency))
+
+def eligible_articles(articles, subscriptions, next_episodes, settings):
+    # 排除标题规则不符、正文为空和主题明确排除的文章，来源关联按允许该文章的订阅保留。
+    # 为指定订阅和下一集保留候选，其余按发布时间与 identity 排序，最多评审 max_review_articles。
+    # 必须保留的候选超过上限时报告配置冲突，所有筛选结果和原因返回给调用者。
+    return filter_articles(articles, subscriptions, next_episodes, settings)
+
+async def select_news(articles, assessments, subscriptions, episodes, hotlists, cutoff, settings):
+    # 模型四项分数保持原值，其余三项每期计算；发布时间缺失采用 unknown_time_score。
+    scores, keyword_count = {}, len(settings.keywords)
+    sources = [source for article in articles for source in article.sources]
+    for article in articles:
+        freshness = 10 * 0.5 ** (age_hours(article, cutoff) / settings.freshness_half_life_hours) if article.published_at exists else settings.unknown_time_score
+        keyword = 10 * matched_keywords(article, settings.keywords) / keyword_count if keyword_count > 0 else 0
+        heat = source_percentile(article, hotlists) * 10 if has_heat(article) else 0
+        scores[article.id] = weighted_sum(assessments[article.id], freshness, keyword, heat, settings.weights)
+    # LangChain 根据标题、event 和必要正文返回事件分组 list[list[ID]]，检查候选编号恰好覆盖一次。
+    # 无具体事件的分析文章各自一组。分组阶段保留全部报道，最终稿件交给求解器选择。
+    groups = await group_events(articles, assessments)
+    assignments = solve_sections(articles, assessments, subscriptions, sources, episodes, groups, scores, settings)
+    entries = make_story_entries(assignments, assessments, scores, groups)
+    # 热榜按上榜时间及排名选取未刊登的新条目；订阅目录引用本期对应的全文条目。
+    entries += choose_hotlists(hotlists, settings.sections.HOTLIST)
+    entries += make_subscription_references(entries, sources)
+    # 综述只采用已选全文和短讯，模型返回文字与引用编号，检查编号和内容后保存为 NOTE。
+    entries += await make_notes(entries, articles, settings)
+    validate_selection(entries, articles, sources, episodes, groups, settings)
+    return entries, explain_selection(articles, entries, groups, scores)
+
+def solve_sections(articles, assessments, subscriptions, sources, episodes, groups, scores, settings):
+    model = cp_model.CpModel()
+    x, article_ids = {}, [a.id for a in articles]
+    story_sections, allowed = allowed_sections(articles, assessments, scores, episodes, settings)
+    versions = group_by_identity(articles)
+    # i 是文章编号，s 是全文栏目。allowed 检查栏目篇幅和文章类型，指定来源另加约束。
+    # 普通全文满足 minimum_score；连载及指定订阅可按明确规则入选，excluded 一律排除。
+    for i in article_ids:
+        for s in story_sections:
+            x[i, s] = model.new_bool_var(name(i, s))
+            if s not in allowed[i] or assessments[i].excluded:
+                model.add(x[i, s] == 0)
+        model.add(sum(x[i, s] for s in story_sections) <= 1)
+    for identity in versions:
+        model.add(sum(x[i, s] for i in versions[identity] for s in story_sections) <= 1)
+    for s in story_sections:
+        count = sum(x[i, s] for i in article_ids)
+        model.add(count >= settings.sections[s].min_entries)
+        model.add(count <= settings.sections[s].max_entries)
+    for subscription in subscriptions:
+        related = articles_from(subscription, sources)
+        model.add(sum(x[i, s] for i in related for s in story_sections) <= subscription.rules.max_articles)
+        if subscription.rules.required_section exists:
+            model.add(sum(x[i, subscription.rules.required_section] for i in related) >= 1)
+    for group in groups:
+        model.add(sum(x[i, s] for i in group for s in story_sections) <= 1)
+    for episode in episodes:
+        model.add(x[episode.article_id, ORAL] == 1)
+    model.add(sum(x[i, s] for i in article_ids for s in story_sections if assessments[i].unfamiliar) >= settings.exploration_count)
+    # 总分乘以 1000 取整后作为主要目标；额外的栏目建议奖励只影响相同总分的安排。
+    value = {(i, s): round(scores[i] * 1000) * (len(articles) + 1) + int(s == assessments[i].suggested_section) for i, s in x}
+    model.maximize(sum(value[i, s] * x[i, s] for i, s in x))
+    solver = cp_model.CpSolver()
+    status = solver.solve(model)
+    if status == cp_model.INFEASIBLE:
+        raise SelectionConflict(constraint_conflicts(solver))
+    require(status in (cp_model.OPTIMAL, cp_model.FEASIBLE))
+    return [(i, s) for i, s in x if solver.value(x[i, s]) == 1]
+
+# 实现时将栏目、订阅、事件、连载和探索约束分别加命名假设，通过 CP-SAT 不可满足核心报告冲突。
+# 同一篇文章关联多个有效订阅时，同时计入各个来源限制；最终数量检查包含短讯、目录和说明。
+# allowed 中普通文章可进入篇幅合格的普通全文栏目，口播进入 ORAL；低分文章仅保留明确指定候选。
+# 同一事件中实际入选的文章作为代表，其余文章保存为相关报道，所有硬性约束始终参与最终求解。

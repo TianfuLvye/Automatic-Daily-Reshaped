@@ -1,0 +1,56 @@
+# migrations/ 升级数据库结构，并将旧数据库、配置和历史报纸导入新结构。
+# alembic/ 保存表结构升级文件，legacy.py 导入旧数据，verify.py 检查导入结果，switch.py 切换运行配置。
+# 读取旧文件时使用对应格式的库，并明确每个旧字段在新结构中的保存位置。
+
+record LegacyInputs:
+    database_file: Path
+    config_directory: Path
+    editions_directory: Path
+    collection_file: Path
+    series_directory: Path
+
+record MigrationTarget:
+    database_file: Path
+    artifact_root: Path
+    backup_root: Path
+
+record MigrationReport:
+    subscriptions: int
+    articles: int
+    versions: int
+    feedback_records: int
+    historical_editions: int
+    verified_historical_relations: int   # 已通过历史报纸文件核对的文章刊登记录数量。
+    unresolved_historical_relations: int # 缺少报纸文件、仅保留旧数据库使用信息的记录数量。
+    series_positions: int
+    content_digests_checked: int
+    validation_errors: tuple[str, ...]
+
+# 分别标记刊登记录已通过报纸文件核对，或仅依据旧数据库的使用记录保存。
+enum HistoricalEvidence: VERIFIED_ARTIFACT, LEGACY_USAGE_ONLY
+
+def migrate_legacy(inputs: LegacyInputs, target: MigrationTarget) -> MigrationReport:
+    # 通过 SQLite 备份接口取得数据一致的数据库副本，同时备份配置和历史报纸文件。
+    create_consistent_backup(inputs, target.backup_root)
+    create_schema_with_alembic(target.database_file)
+    legacy = read_sqlite_yaml_json_with_format_libraries(inputs)
+    # 导入文章和正文版本，保存旧编号与新编号的对应关系，再按这个关系导入订阅、收藏文章和阅读反馈。
+    identities = import_records_articles_and_versions(legacy)
+    import_subscriptions_collections_and_feedback(legacy, identities)
+    # 使用 Mistune 解析旧 Markdown，结合历史报纸文件核对刊登文章，并记录每条刊登关系的依据。
+    import_historical_editions(legacy, identities, HistoricalEvidence)
+    import_and_validate_series_positions(legacy, identities)
+    report = verify_counts_content_relations_and_files(inputs, target)
+    require(report.validation_errors is empty)
+    return report
+
+def activate_target(target: MigrationTarget, report: MigrationReport) -> None:
+    require(report.validation_errors is empty)
+    require(old_scheduler_and_writer_processes_are_stopped())
+    # 确认旧调度器和写入进程停止后，导入备份期间新增的数据，重新检查，再一次性更新数据库配置。
+    import_final_changes_and_revalidate(target)
+    atomic_update_runtime_database_reference(target.database_file)
+
+# 重复导入时沿用已保存的编号对应关系，并通过数据库的唯一性限制避免重复保存记录。
+# 新程序启动时检查数据库结构版本，并确认旧数据转换已经完成。
+# 历史刊登记录保留核对依据；新生成的报纸在保存刊登记录前，逐篇检查实际排入的内容。
