@@ -11,19 +11,7 @@ from datetime import datetime
 
 from pydantic import BaseModel, Field
 from langchain_core import SystemMessage, HumanMessage
-
-class DataFormat(BaseModel):
-    """
-    网上爬下来的数据的类型
-    """
-    title: str = Field(description="文章标题")
-    content: str = Field(description="文章内容")
-    url: str = Field(description="文章链接")
-    author: str = Field(description="文章作者")
-    published_time: datetime = Field(description="文章发布时间")
-    article_type: Literal['散文', '小说', '金融新闻', '科技新闻', '时政报道', '视频STT', '简讯', '其他'] = Field(description="文章类型")
-    raw_image: Optional[list[str]] = Field(description="文章的图片链接")
-    image: Optional[list[ImageType]] = Field(description="文章的图片")
+from article import Article
     
 class AIScoreFormat(BaseModel):
     """
@@ -38,12 +26,12 @@ from utils import model
 
 
 
-def 处理源数据(raw_data: str) -> DataFormat:
+def 处理源数据(raw_data: str) -> Article:
     """
     处理webtools里面传来的源数据，返回结构化数据
     """
     structured_model = model.with_structured_output(
-        DataFormat,
+        Article,
         method="function_calling",
     )
     res = structured_model.invoke(

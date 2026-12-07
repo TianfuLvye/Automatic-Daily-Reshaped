@@ -1,4 +1,5 @@
 import sqlite3
+from article import Article
 
 def 创建表格():
     """
@@ -14,11 +15,11 @@ def 创建表格():
         published_time DATETIME NOT NULL,
         article_type TEXT NOT NULL
     )
-    """ # 建表语句 按照DataFormat建立
+    """ # 建表语句 按照Article建立
     # 建表
     conn = ...
 
-def 存入数据库(data:DataFormat):
+def 存入数据库(data:Article):
     """
     存入数据
     """

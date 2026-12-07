@@ -4,9 +4,7 @@
 # pillow 图片读取、旋转、裁剪、缩放、格式转换和保存
 
 
-from typing import List, Optional, TypedDict
-from typing_extensions import Literal
-from datetime import datetime
+from article import Article
 
 from pydantic import BaseModel, Field
 from langchain_core import SystemMessage, HumanMessage
@@ -32,29 +30,18 @@ class NewspaperGridLayout(BaseModel):
         description="每个报纸有 6×5 个格子，每个格子可放下 W 个字",
     )
 
-class DataFormat(BaseModel):
-    """
-    网上爬下来的数据的类型
-    """
-    title: str = Field(description="文章标题")
-    content: str = Field(description="文章内容")
-    url: str = Field(description="文章链接")
-    author: str = Field(description="文章作者")
-    published_time: datetime = Field(description="文章发布时间")
-    article_type: Literal['散文', '小说', '金融新闻', '科技新闻', '时政报道', '视频STT', '简讯', '其他'] = Field(description="文章类型")
-    raw_image: Optional[list[str]] = Field(description="文章的图片链接", default=None)
-    image: Optional[list[ImageType]] = Field(description="文章的图片", default=None)
+
     
 class SingleNewsLayout:
     """
     对每一篇文章的排版 的类型
     """
-    def __init__(self, data: DataFormat, size: list[tuple[int, int]]):
+    def __init__(self, data: Article, size: list[tuple[int, int]]):
         """
         初始化排版类型
 
         Args:
-            data (DataFormat): 一个DataFormat对象，里面包含文章、标题以及（可选）图片
+            data (Article): 一个Article对象，里面包含文章、标题以及（可选）图片
             size (list[tuple[int, int]]): 对于每一个元组：(宽, 高) 单位为px；list里面有几项说明生成几个排版
         """
         self.title = data.title
@@ -128,13 +115,13 @@ def 选出特定文章的排版方式(article_id: int, solution: tuple[dict]):
     return size
     
     
-def 从图片与文字生成排版(content: DataFormat, output_size: list[tuple[int, int]]) -> SingleNewsLayout:
+def 从图片与文字生成排版(content: Article, output_size: list[tuple[int, int]]) -> SingleNewsLayout:
     """
     根据图片和文字生成排版
     """
     return SingleNewsLayout(content, output_size)
 
-def publish(datus: list[DataFormat], newspaperGridLayout: NewspaperGridLayout):
+def publish(datus: list[Article], newspaperGridLayout: NewspaperGridLayout):
     """
     生成报纸
     """
