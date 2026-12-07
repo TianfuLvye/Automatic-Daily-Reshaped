@@ -29,13 +29,49 @@ def AI打分1(data: Article) -> int:
          HumanMessage(content=article)])
     return res.AI_score
 
-def 相似度打分(data: Article, 数据库: xxx) -> int:
+def 相似度打分(data: Article, db: sqlite3.Connection) -> int:
     """
-    传入Article类型的文章和数据库，返回文章与数据库中已有文章的相似度评分
-    0~10分
+    找出与新文章最相似的 10 篇历史文章，
+    让大模型判断新文章提供了多少新增信息。
+
+    参数：
+        data: 需要评分的文章。
+        数据库: 已经打开的 SQLite 数据库连接。
+
+    返回值：
+        0 到 10 的整数。
+        分数越高，说明文章提供的新增信息越多。
+        如果没有历史文章，则返回 10。
     """
-    relative_score = 计算相似度(data, 数据库)
-    return relative_score
+    # 找出最相似的历史文章
+    历史文章 = 检索相似文章(data, db, limit=10)
+
+    if not 历史文章:
+        return 10
+
+    # 整理文章内容，供大模型比较
+    参考内容 = "\n\n".join(
+        f"标题：{a.title}\n正文：{a.content}"
+        for a in 历史文章
+    )
+
+    # 让大模型评估新文章包含多少新增信息
+    result = model.with_structured_output(
+        AIScoreFormat,
+        method="function_calling"
+    ).invoke([
+        SystemMessage(content=(
+            "比较新文章和历史文章，评估新文章提供了多少新增信息。"
+            "完全重复为0分，完全新增为10分。"
+            "返回0到10的整数。"
+        )),
+        HumanMessage(content=(
+            f"新文章：\n{data.title}\n{data.content}\n\n"
+            f"历史文章：\n{参考内容}"
+        ))
+    ])
+
+    return result.AI_score
 
 def router(data: Article, 数据库: xxx) -> bool:
     """

@@ -1,0 +1,8 @@
+pillow>=11.0.0
+pydantic>=2.0.0
+langchain-core
+langchain
+langchain-deepseek
+python-dotenv
+sqlite-vec==0.1.9
+langchain-openai

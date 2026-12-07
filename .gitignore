@@ -8,6 +8,8 @@ wheels/
 
 # Virtual environments
 .venv
+.score-work/
+tests/.score-work/
 
 .env
 .env.*
