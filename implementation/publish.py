@@ -4,7 +4,7 @@ from math import sqrt
 from typing import Literal
 from functools import lru_cache
 from time import perf_counter
-from PIL import Image, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 from PIL.Image import Image as ImageType
 from pydantic import BaseModel, Field
 from .utils import Article
@@ -15,6 +15,10 @@ from .utils.article_layout import (
 from .utils.layout import solve, solve_articles, solve_articles_exact
 
 PX_PER_GRID = PX
+
+# At 300 DPI, 3 px is about 0.25 mm.
+ARTICLE_SEPARATOR_COLOR = "#bcbcbc"
+ARTICLE_SEPARATOR_WIDTH = 3
 
 class NewspaperGridLayout(BaseModel):
     words_per_cell: int = Field(default=100, alias="W", gt=0)
@@ -138,14 +142,50 @@ def publish(datus: list[Article], newspaperGridLayout: NewspaperGridLayout, *, s
                              prepared=prepared[i],plans=plans[i],locations=locations[i])
             for i,a in enumerate(datus)]
 
+def _draw_article_separators(page, owners, top):
+    """Draw only shared edges belonging to different, nonempty articles."""
+    draw = ImageDraw.Draw(page)
+    color = ARTICLE_SEPARATOR_COLOR
+    width = ARTICLE_SEPARATOR_WIDTH
+
+    # Vertical seams: between two adjacent columns.
+    for r in range(R):
+        for c in range(1, C):
+            left, right = owners[r][c-1], owners[r][c]
+            if left and right and left != right:
+                x = c * PX
+                draw.line((x, top+r*PX, x, top+(r+1)*PX-1),
+                          fill=color, width=width)
+
+    # Horizontal seams: between two adjacent rows.
+    for r in range(1, R):
+        for c in range(C):
+            above, below = owners[r-1][c], owners[r][c]
+            if above and below and above != below:
+                y = top + r * PX
+                draw.line((c*PX, y, (c+1)*PX-1, y),
+                          fill=color, width=width)
+
+
 def compose_pages(layouts):
-    """Compose article images into A4-ish raster pages at 300 DPI."""
+    """Compose article images into A4-ish raster pages at 300 DPI.
+
+    The ownership grid includes continued articles. Draw shared article
+    boundaries after pasting all regions, without adding an outer frame or
+    drawing lines between cells within a single article.
+    """
     count=max((i for a in layouts for i,_ in a.locations),default=-1)+1
     height=round(297/25.4*300)
-    width=5*PX
-    top=(height-6*PX)//2
+    width=C*PX
+    top=(height-R*PX)//2
     pages=[Image.new("RGB",(width,height),"white") for _ in range(count)]
-    for a in layouts:
+    owners=[[[0]*C for _ in range(R)] for _ in range(count)]
+    for aid,a in enumerate(layouts,1):
         for (i,(r1,c1,r2,c2)),im in zip(a.locations,a.produce_image()):
             pages[i].paste(im,((c1-1)*PX,top+(r1-1)*PX))
+            for r in range(r1-1,r2):
+                for c in range(c1-1,c2):
+                    owners[i][r][c]=aid
+    for page,owner in zip(pages,owners):
+        _draw_article_separators(page,owner,top)
     return pages

@@ -4,10 +4,12 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageColor
 from PIL.Image import Image as ImageType
 
 from implementation.publish import (
+    ARTICLE_SEPARATOR_COLOR,
+    ARTICLE_SEPARATOR_WIDTH,
     PX_PER_GRID,
     NewspaperGridLayout,
     compose_pages,
@@ -299,7 +301,8 @@ def test_compose_pages_saves_png(
         tests/output_publish/image-types-comparison/<配置>/page-<页码>.png，
         三篇文章测试保存到 tests/output_publish/search-comparison/<配置>/page-<页码>.png。
         检查全部正文和图片进入排版、同页区域互不重叠、至少一页包含多篇文章，
-        并将整页中每个区域的像素与对应文章单独生成的图片逐一比较。
+        并将整页中各个区域除边缘分界线之外的全部像素与文章图片逐一比较。
+        检查不同文章之间的共享边界使用规定的分界线颜色和宽度。
         检查页面为 2480×3508 像素，保存的 PNG 包含 300 DPI，重新读取后
         像素内容完整保留。检查图片达到最小格子数，精确搜索报告 optimal=True，
         并检查其目标值与实际页数、文章区域面积和第一页空白矩形一致。
@@ -357,11 +360,13 @@ def test_compose_pages_saves_png(
             page_index for layout in layouts for page_index, _ in layout.locations
         ) + 1
         occupied = [set() for _ in pages]
+        owners = [{} for _ in pages]
         page_articles = [set() for _ in pages]
         top = (3508 - 6 * PX_PER_GRID) // 2
+        separator_margin = (ARTICLE_SEPARATOR_WIDTH + 1) // 2
         article_details = []
 
-        # 使用文章单独生成的区域图片核对整页中的对应区域，检查拼接位置和内容。
+        # 核对区域内部的全部像素，区域边缘的分界线在下方单独检查。
         for article_index, (article, layout) in enumerate(zip(inputs, layouts), start=1):
             assert layout.title == article.title
             assert layout.content == article.content
@@ -413,6 +418,7 @@ def test_compose_pages_saves_png(
                     }
                     assert occupied[page_index].isdisjoint(cells)
                     occupied[page_index].update(cells)
+                    owners[page_index].update({cell: article_index for cell in cells})
                     page_articles[page_index].add(article_index)
                     left = (c1 - 1) * PX_PER_GRID
                     upper = top + (r1 - 1) * PX_PER_GRID
@@ -421,9 +427,14 @@ def test_compose_pages_saves_png(
                         (r2 - r1 + 1) * PX_PER_GRID,
                     )
                     with pages[page_index].crop((
-                        left, upper, left + region.width, upper + region.height
-                    )) as actual:
-                        assert ImageChops.difference(actual, region).getbbox() is None
+                        left + separator_margin, upper + separator_margin,
+                        left + region.width - separator_margin,
+                        upper + region.height - separator_margin,
+                    )) as actual, region.crop((
+                        separator_margin, separator_margin,
+                        region.width - separator_margin, region.height - separator_margin,
+                    )) as expected:
+                        assert ImageChops.difference(actual, expected).getbbox() is None
                     print(
                         f"  第 {page_index + 1} 页；格子范围："
                         f"({r1}, {c1}) 至 ({r2}, {c2})；像素尺寸：{region.size}"
@@ -433,6 +444,38 @@ def test_compose_pages_saves_png(
                     region.close()
 
         assert any(len(article_indices) >= 2 for article_indices in page_articles)
+        separator_count = 0
+        separator_color = ImageColor.getrgb(ARTICLE_SEPARATOR_COLOR)
+        # 检查每段共享边界的完整线宽，端点留出相交分界线所占的距离。
+        for page, page_owners in zip(pages, owners):
+            for row in range(1, 7):
+                for column in range(1, 6):
+                    owner = page_owners.get((row, column))
+                    if owner is None:
+                        continue
+                    right_owner = page_owners.get((row, column + 1))
+                    if right_owner is not None and right_owner != owner:
+                        x = column * PX_PER_GRID
+                        left = x - ARTICLE_SEPARATOR_WIDTH // 2
+                        with page.crop((
+                            left, top + (row - 1) * PX_PER_GRID + separator_margin,
+                            left + ARTICLE_SEPARATOR_WIDTH,
+                            top + row * PX_PER_GRID - separator_margin,
+                        )) as line:
+                            assert line.getextrema() == tuple((value, value) for value in separator_color)
+                        separator_count += 1
+                    below_owner = page_owners.get((row + 1, column))
+                    if below_owner is not None and below_owner != owner:
+                        y = top + row * PX_PER_GRID
+                        upper = y - ARTICLE_SEPARATOR_WIDTH // 2
+                        with page.crop((
+                            (column - 1) * PX_PER_GRID + separator_margin, upper,
+                            column * PX_PER_GRID - separator_margin,
+                            upper + ARTICLE_SEPARATOR_WIDTH,
+                        )) as line:
+                            assert line.getextrema() == tuple((value, value) for value in separator_color)
+                        separator_count += 1
+        assert separator_count > 0
         # 枚举第一页包含左下角格子的矩形，计算其中最大的完整空白矩形。
         corner_cells = 0
         for width in range(1, 6):
@@ -479,6 +522,7 @@ def test_compose_pages_saves_png(
             "allocated_cells": allocated_cells,
             "unused_cells": 30 * len(pages) - allocated_cells,
             "first_page_corner_cells": corner_cells,
+            "separator_segments": separator_count,
             "search_stats": search_stats,
             "articles": article_details,
         }

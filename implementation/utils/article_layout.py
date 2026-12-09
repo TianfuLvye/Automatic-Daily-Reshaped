@@ -215,6 +215,67 @@ class PreparedArticle:
                 best[end]=(cost,plan)
         return tuple(p for _,p in best.values())
 
+    def _end_mark_box(self, plan, draw):
+        """Return the pixel box for the final black square (■).
+
+        Prefer an inline end mark, then the next free text slot. A fully
+        packed region (including an image-only continuation) uses a small
+        mark in its existing bottom-right padding instead of adding a page.
+        """
+        if not self.done(plan.end):
+            return None
+
+        side = max(4, round(self.body_font.size * .5))
+        side = min(side, self.line_height, PX-2*PAD)
+        gap = max(2, round(self.body_font.size * .15))
+        dy = max(0, (min(self.line_height, self.body_font.size)-side)//2)
+
+        def square(x, y, size=side):
+            return (x, y, x+size-1, y+size-1)
+
+        after = (-1, -1)
+        if plan.text:
+            i,x,y = plan.text[-1]
+            line = self.lines[i]
+            # Use both the advance and ink bounds, including glyph overhangs.
+            right = max(x+ceil(self.body_font.getlength(line)),
+                        draw.textbbox((x,y),line,font=self.body_font,anchor='lt')[2])
+            mark_x = right + (gap if line else 0)
+            if mark_x+side <= (x//PX+1)*PX-PAD:
+                return square(mark_x,y+dy)
+            after = (x//PX,y)
+        elif plan.images:
+            # Image-only final fragment: seek a text slot after the images
+            # in the same column-major reading order as the body.
+            after = max((x+w-1,(y+h)*PX-PAD)
+                        for _,x,y,w,h in plan.images)
+
+        # Search the existing free text slots; the same geometry is used
+        # by the layout engine. No content is moved and no space is reserved.
+        mask = 0
+        for _,x,y,w,h in plan.images:
+            mask |= mask_at(x,y,w,h,plan.width)
+        for col in range(plan.width):
+            row = 0
+            while row < plan.height:
+                if mask & (1 << (row*plan.width+col)):
+                    row += 1
+                    continue
+                start = row
+                while row < plan.height and not mask & (1 << (row*plan.width+col)):
+                    row += 1
+                y = max(start*PX+PAD,plan.title_height+PAD)
+                while y+self.line_height <= row*PX-PAD:
+                    if (col,y) > after:
+                        return square(col*PX+PAD,y+dy)
+                    y += self.line_height
+
+        # Guaranteed white padding. Leave two pixels clear of the region
+        # edge so the page-level separator cannot overwrite the square.
+        size = PAD-3
+        return square(plan.width*PX-PAD+1,
+                      plan.height*PX-PAD+1,size)
+
     def render(self, plan):
         canvas = Image.new('RGB',(plan.width*PX,plan.height*PX),'white')
         draw = ImageDraw.Draw(canvas)
@@ -235,6 +296,12 @@ class PreparedArticle:
                              y*PX+PAD+(size[1]-im.height)//2))
         for i,x,y in plan.text:
             draw.text((x,y),self.lines[i],font=self.body_font,fill='black',anchor='lt')
+        # Draw a true square instead of relying on the font containing U+25A0.
+        # done() includes both text and images, so continuation regions never
+        # receive an end mark prematurely.
+        end_mark = self._end_mark_box(plan,draw)
+        if end_mark is not None:
+            draw.rectangle(end_mark,fill="black")
         return canvas
 
 def solve_articles(articles, *, beam_width=64,
