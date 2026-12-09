@@ -1,10 +1,15 @@
 
 """Exact global page/area optimization for the previous article_layout renderer.
+面向 article_layout 渲染器的全局精确页数/面积优化求解器。
 
 Objective, in order:
     min pages; min allocated grid cells; min first-page corner penalty.
 All local/global feasibility searches are exact. The optional final image-quality
 refinement may be budget-limited; it cannot alter the optimized objective.
+优化目标（按严格优先级排序）：
+    1. 总页数最少；2. 分配的总网格数最少；3. 首页左下角留白惩罚最小。
+所有局部与全局可行性搜索均为精确求解（Exact）。可选的最终图片质量微调受计算预算限制，
+且仅在同等级最优解之间择优，绝不会破坏上述已优化的核心目标。
 """
 from bisect import bisect_left
 from dataclasses import dataclass

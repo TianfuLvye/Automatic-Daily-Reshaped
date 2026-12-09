@@ -1,11 +1,20 @@
+import os
 import sqlite3
+from typing import List
+import requests
+from typing_extensions import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
+import dotenv
 
 from .SL import find_similar_articles
 from .utils import model, Article
 
+dotenv.load_dotenv()
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")
+if not DEEPSEEK_API_KEY:
+    raise RuntimeError("DEEPSEEK_API_KEY 未设置")
 
 class AIScoreFormat(BaseModel):
     """
@@ -105,3 +114,86 @@ def router(data: Article, db: sqlite3.Connection) -> bool:
     数据库连接由调用者关闭。
     """
     return score_quality(data) + score_novelty(data, db) >= 12
+
+
+
+class ImageClassificationBatch(BaseModel):
+    labels: List[Literal["photo", "chart"]]
+
+class ImageClassificationSingle(BaseModel):
+    label: Literal["photo", "chart"]
+
+class ClassificationError(RuntimeError):
+    pass
+
+PROMPT = (
+    "判断这张图片：如果它包含重要图表（折线图/柱状图/流程图/数据表格等）"
+    "的标记为 'chart'，不能裁剪；普通照片、装饰性图片或纯文字截图"
+    "标记为 'photo'，可以适当裁剪。"
+)
+
+def upload_document(file_path: str):
+    with open(file_path, "rb") as f:
+        response = requests.post(
+            "https://api.deepseek.com/files",
+            headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}"},
+            data={"purpose": "rich_layout_recognition"},
+            files={"file": f},
+            timeout=300,
+        )
+    response.raise_for_status()
+    return response.json()["id"]
+
+def _classify_images(file_ids, mode):
+    if mode == "single":
+        sm = model.with_structured_output(ImageClassificationSingle, method="function_calling")
+        labels = []
+        for fid in file_ids:
+            result = sm.invoke([HumanMessage(content=[
+                {"type": "text", "text": PROMPT},
+                {"type": "file", "file_id": fid},
+            ])])
+            labels.append(result.label)
+        return labels
+
+    if mode == "batch":
+        sm = model.with_structured_output(ImageClassificationBatch, method="function_calling")
+        n = len(file_ids)
+        blocks = [{
+            "type": "text",
+            "text": PROMPT + f"共 {n} 张图，返回列表长度必须恰好为 {n}，顺序对应。",
+        }]
+        blocks += [{"type": "file", "file_id": fid} for fid in file_ids]
+        result = sm.invoke([HumanMessage(content=blocks)])
+        return result.labels
+
+    raise ValueError(f"未知 mode: {mode}")
+
+def classify_images_safely(image_file_paths, single_retries=2):
+    file_ids = [upload_document(p) for p in image_file_paths]
+    expected = len(file_ids)
+    if expected == 0:
+        return []
+
+    # 1) batch 只试一次：相同输入重试无意义，失败直接降级
+    try:
+        labels = _classify_images(file_ids, mode="batch")
+        if len(labels) == expected:
+            return labels
+        print(f"batch 返回 {len(labels)} 个标签，期望 {expected}，降级 single")
+    except Exception as e:
+        print(f"batch 异常: {e}，降级 single")
+
+    # 2) single 逐张 append，天然等长；异常可重试
+    last_exc = None
+    for attempt in range(single_retries + 1):
+        try:
+            labels = _classify_images(file_ids, mode="single")
+            if len(labels) == expected:  # 防御性校验
+                return labels
+            print(f"single 返回长度异常: {len(labels)} vs {expected}")
+        except Exception as e:
+            last_exc = e
+            print(f"single 第 {attempt+1} 次异常: {e}")
+
+    raise ClassificationError(f"批量与逐张分类均失败，期望 {expected} 个标签") from last_exc

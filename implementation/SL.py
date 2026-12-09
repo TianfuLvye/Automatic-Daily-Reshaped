@@ -39,7 +39,7 @@ def create_tables() -> None:
     返回值：
         无返回值。
 
-    data 表保存文章内容和来源信息。
+    data 表保存文章内容、来源信息和图片类型，图片类型使用 JSON。
     article_vectors 表保存文章编号和 1024 维向量，
     检索时使用余弦距离比较向量。
     已经存在的表保持原样，函数结束时关闭数据库连接。
@@ -58,7 +58,8 @@ def create_tables() -> None:
                     published_time TEXT NOT NULL,
                     article_type TEXT NOT NULL,
                     image_url TEXT,
-                    image BLOB
+                    image BLOB,
+                    image_types TEXT
                 )
                 """
             )
@@ -81,7 +82,7 @@ def save_article(data: Article):
     参数：
         data: 需要保存的 Article 对象。
             标题和完整正文一起发送给 Embedding API。
-            发布时间保存为 ISO 格式字符串，图片链接使用 JSON，
+            发布时间保存为 ISO 格式字符串，图片链接和图片类型使用 JSON，
             图片对象列表使用 pickle。None 保存为 SQL NULL，
             空列表仍然保存为空列表。
 
@@ -105,6 +106,11 @@ def save_article(data: Article):
         else None
     )
     image = pickle.dumps(data.image) if data.image is not None else None
+    image_types = (
+        json.dumps(data.image_types, ensure_ascii=False)
+        if data.image_types is not None
+        else None
+    )
 
     db = open_database()
     try:
@@ -114,8 +120,8 @@ def save_article(data: Article):
                 """
                 INSERT INTO data (
                     title, content, url, author, published_time,
-                    article_type, image_url, image
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    article_type, image_url, image, image_types
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     data.title,
@@ -126,6 +132,7 @@ def save_article(data: Article):
                     data.article_type,
                     image_url,
                     image,
+                    image_types,
                 ),
             )
             db.execute(
@@ -151,7 +158,8 @@ def find_similar_articles(
 
     返回值：
         Article 对象组成的列表，最相似的文章排在前面。
-        每篇文章的图片链接和图片都会恢复成保存前的列表。
+        每篇文章的图片链接、图片和图片类型都会恢复成保存前的列表，
+        None 和空列表也会分别保留。
         数据库没有文章时返回空列表。
         只在已经保存向量的文章中查找，因此结果可能少于 limit 篇。
 
@@ -197,6 +205,11 @@ def find_similar_articles(
         )
         values["image"] = (
             pickle.loads(values["image"]) if values["image"] is not None else None
+        )
+        values["image_types"] = (
+            json.loads(values["image_types"])
+            if values["image_types"] is not None
+            else None
         )
         articles.append(Article(**values))
     return articles

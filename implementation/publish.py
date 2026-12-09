@@ -1,5 +1,8 @@
 
-"""Public API for the image-aware newspaper layout."""
+"""
+Public API for the image-aware newspaper layout.
+图文混排报纸版面布局系统的对外公共 API。
+"""
 from math import sqrt
 from typing import Literal
 from functools import lru_cache

@@ -1,5 +1,7 @@
 
-"""Image-aware layout. All grid sizes are (width, height)."""
+"""Image-aware layout. All grid sizes are (width, height).
+图文感知版面布局核心模块。注：本模块中所有网格尺寸均表示为 (宽度列数, 高度行数)。
+"""
 from dataclasses import dataclass
 from functools import lru_cache
 from bisect import bisect_right

@@ -140,7 +140,7 @@ def test_database_schema(database):
     assert database.execute("SELECT vec_version()").fetchone()[0]
     assert [row["name"] for row in database.execute("PRAGMA table_info(data)")] == [
         "id", "title", "content", "url", "author", "published_time",
-        "article_type", "image_url", "image",
+        "article_type", "image_url", "image", "image_types",
     ]
     assert [
         row["name"] for row in database.execute("PRAGMA table_info(article_vectors)")
