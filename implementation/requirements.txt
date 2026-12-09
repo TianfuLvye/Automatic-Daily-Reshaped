@@ -6,3 +6,6 @@ langchain-deepseek
 python-dotenv
 sqlite-vec==0.1.9
 langchain-openai
+markdown-it-py
+weasyprint
+pypdfium2

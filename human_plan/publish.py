@@ -125,7 +125,7 @@ def publish(datus: list[Article], newspaperGridLayout: NewspaperGridLayout):
     """
     生成报纸
     """
-    data_lengths = [len(d.content)+20*len(d.title)+newspaperGridLayout.W*randint(1,3)*len(d.image) for d in datus]
+    data_lengths = [len(d.content)+20*len(d.title)+newspaperGridLayout.W*4*len(d.image) for d in datus]
     layout_solution = 根据所有文章长度生成报纸排版(newspaperGridLayout, data_lengths=data_lengths)
     
     single_news_layouts = []

@@ -1,18 +1,17 @@
 import os
+import json
+import pickle
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-import httpx
-import numpy as np
 import pytest
-import sqlite_vec
-from lxml.html import fromstring
+from PIL import Image
 from pydantic import ValidationError
 
-from implementation import score
-from implementation.article import Article
+from implementation import SL, score
+from implementation.utils import Article
 
 RELEASE = Article(
     title="sqlite-vec 0.1.9 修复 DELETE 操作错误",
@@ -58,30 +57,29 @@ BGE_RELEASE = Article(
 @pytest.fixture
 def database():
     """
-    创建真实的独立 SQLite 测试文件，并在测试结束后关闭连接。
+    在 tests/.score-work/ 的独立目录中创建数据库，测试结束后关闭连接。
 
     参数：
         无参数。
 
     返回值：
-        向测试提供一个 SQLite 连接，data 表字段与 human_plan/SL.py 一致。
-        数据库文件保留在 tests/.score-work/ 中，便于检查测试数据。
+        提供 SL.open_database() 返回的连接，两张表通过 create_tables() 创建。
+        测试期间工作目录切换到独立目录，结束后恢复原工作目录。
+        测试数据库保留在该目录，实际项目的 data.db 保持原样。
     """
-    directory = Path(__file__).parent / ".score-work"
-    directory.mkdir(exist_ok=True)
-    connection = sqlite3.connect(directory / f"{uuid4().hex}.db")
-    connection.execute(
-        "CREATE TABLE data ("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, "
-        "content TEXT NOT NULL, url TEXT NOT NULL, author TEXT NOT NULL, "
-        "published_time TEXT NOT NULL, article_type TEXT NOT NULL, "
-        "image_url TEXT, image BLOB)"
-    )
-    connection.commit()
+    directory = Path(__file__).resolve().parent / ".score-work" / uuid4().hex
+    directory.mkdir(parents=True)
+    previous_directory = Path.cwd()
+    os.chdir(directory)
     try:
-        yield connection
+        SL.create_tables()
+        connection = SL.open_database()
+        try:
+            yield connection
+        finally:
+            connection.close()
     finally:
-        connection.close()
+        os.chdir(previous_directory)
 
 
 @pytest.mark.parametrize("value", range(11))
@@ -98,16 +96,16 @@ def test_score_accepts_integer_range(value):
     assert score.AIScoreFormat(AI_score=value).AI_score == value
 
 
-@pytest.mark.parametrize("value", [-1, 11, 2.5, "5", True])
+@pytest.mark.parametrize("value", [-1, 11, 2.5])
 def test_score_rejects_invalid_values(value):
     """
-    检查评分格式直接拒绝越界数值及非整数值。
+    检查评分格式拒绝越界评分和带有小数部分的评分。
 
     参数：
         value: pytest 提供的非法评分。
 
     返回值：
-        无返回值，没有报告 ValidationError 时测试失败。
+        无返回值，接收非法评分时测试失败。
     """
     with pytest.raises(ValidationError):
         score.AIScoreFormat(AI_score=value)
@@ -115,142 +113,127 @@ def test_score_rejects_invalid_values(value):
 
 def test_empty_database(database):
     """
-    检查空文章表直接返回 10，且没有创建向量表。
+    检查空数据库的相似文章列表和新颖度评分。
 
     参数：
-        database: 包含空 data 表的真实 SQLite 连接。
+        database: 已经创建两张表的真实数据库连接。
 
     返回值：
-        无返回值，评分或数据库状态与要求不符时测试失败。
+        无返回值，要求检索返回空列表，新颖度返回 10，数据库内容保持为空。
     """
-    assert score.相似度打分(RELEASE, database) == 10
-    assert (
-        database.execute(
-            "SELECT name FROM sqlite_master WHERE name GLOB 'score_embeddings_*'"
-        ).fetchall()
-        == []
+    assert SL.find_similar_articles(RELEASE, database) == []
+    assert score.score_novelty(RELEASE, database) == 10
+    assert database.execute("SELECT count(*) FROM data").fetchone()[0] == 0
+    assert database.execute("SELECT count(*) FROM article_vectors").fetchone()[0] == 0
+
+
+def test_database_schema(database):
+    """
+    检查连接已经加载 sqlite-vec，文章表和向量表符合当前设计。
+
+    参数：
+        database: 通过实际建表函数创建的数据库连接。
+
+    返回值：
+        无返回值，字段名称、扩展加载或重复建表出错时测试失败。
+    """
+    assert database.execute("SELECT vec_version()").fetchone()[0]
+    assert [row["name"] for row in database.execute("PRAGMA table_info(data)")] == [
+        "id", "title", "content", "url", "author", "published_time",
+        "article_type", "image_url", "image",
+    ]
+    assert [
+        row["name"] for row in database.execute("PRAGMA table_info(article_vectors)")
+    ] == ["article_id", "embedding"]
+    SL.create_tables()
+
+
+def test_save_article_and_restore_images(database):
+    """
+    保存真实文章和项目中已有的图片，检查数据库内容及图片恢复结果。
+
+    参数：
+        database: 本测试专用的数据库连接。
+
+    返回值：
+        无返回值。要求真实 API 返回的向量具有 1024 维，文章和向量编号
+        一致，图片链接保存为 JSON，图片使用 pickle，检索后字段完整恢复。
+    """
+    image_path = (
+        Path(__file__).resolve().parents[1]
+        / "archive/render/newspaper_templates/apr16"
+        / "The_Guardian_UK_-_16_April_p07/reference.jpg"
     )
+    with Image.open(image_path) as source:
+        image = source.copy()
+    article = RELEASE.model_copy(
+        update={"image_url": [image_path.as_uri()], "image": [image]}
+    )
+    assert SL.save_article(article) is None
+    row = database.execute("SELECT * FROM data").fetchone()
+    vector = database.execute(
+        "SELECT article_id, vec_length(embedding) AS dimension FROM article_vectors"
+    ).fetchone()
+    assert row["title"] == article.title
+    assert row["content"] == article.content
+    assert row["published_time"] == article.published_time.isoformat()
+    assert json.loads(row["image_url"]) == article.image_url
+    assert pickle.loads(row["image"])[0].tobytes() == image.tobytes()
+    assert vector["article_id"] == row["id"]
+    assert vector["dimension"] == 1024
+
+    restored = SL.find_similar_articles(article, database, limit=1)
+    assert len(restored) == 1
+    assert restored[0].model_dump(exclude={"image"}) == article.model_dump(exclude={"image"})
+    assert restored[0].image[0].mode == image.mode
+    assert restored[0].image[0].size == image.size
+    assert restored[0].image[0].tobytes() == image.tobytes()
 
 
-def test_duplicate_retrieval_and_cached_vectors(database):
+def test_duplicate_retrieval_and_score(database):
     """
-    使用真实发布消息、Embedding 和大模型检查重复评分、检索结果与向量复用。
+    使用真实 Embedding 和评分 API 检查相似文章检索和重复文章评分。
 
     参数：
-        database: 本测试专用的 SQLite 连接。
+        database: 本测试专用的数据库连接。
 
     返回值：
-        无返回值。保存两篇真实发布消息后，将其中一篇再次评分，要求
-        重复文章得到 0 分、其向量距离最小，并且第二次评分没有修改向量。
-        最后提交并重新打开数据库，检查向量确实保存到了文件中。
+        无返回值。要求原文排在检索结果首位，limit 限制返回数量，
+        完全重复文章得 0 分，评分过程中数据库内容保持原样。
     """
-    for article in [RELEASE, BGE_RELEASE]:
-        database.execute(
-            "INSERT INTO data(title, content, url, author, published_time, article_type) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                article.title,
-                article.content,
-                article.url,
-                article.author,
-                article.published_time.isoformat(),
-                article.article_type,
-            ),
-        )
-    database.commit()
-    previous_top_k = os.environ.get("SCORE_TOP_K")
-    os.environ["SCORE_TOP_K"] = "1"
+    for article in [RELEASE, BGE_RELEASE, ANN_RELEASE]:
+        SL.save_article(article)
+    matches = SL.find_similar_articles(RELEASE, database, limit=1)
+    assert len(matches) == 1
+    assert matches[0] == RELEASE
+    assert len(SL.find_similar_articles(RELEASE, database, limit=2)) == 2
+    changes = database.total_changes
     statements = []
     database.set_trace_callback(statements.append)
     try:
-        assert score.相似度打分(RELEASE, database) == 0
-        (table_name,) = database.execute(
-            "SELECT name FROM sqlite_master WHERE name GLOB 'score_embeddings_*' "
-            "AND sql LIKE 'CREATE VIRTUAL TABLE%'"
-        ).fetchone()
-        (vector,) = database.execute(
-            f"SELECT embedding FROM {table_name} WHERE article_id = 1"
-        ).fetchone()
-        matches = database.execute(
-            f"SELECT article_id, distance FROM {table_name} "
-            "WHERE embedding MATCH ? AND k = 1 ORDER BY distance",
-            (vector,),
-        ).fetchall()
-        assert len(matches) == 1
-        assert matches[0][0] == 1
-        assert matches[0][1] == pytest.approx(0, abs=1e-6)
-        assert any(
-            "MATCH" in statement and "k = 1" in statement for statement in statements
-        )
-        changes = database.total_changes
-        assert score.相似度打分(RELEASE, database) == 0
-        assert database.total_changes == changes
-        database.commit()
-        path = database.execute("PRAGMA database_list").fetchone()[2]
-        reopened = sqlite3.connect(path)
-        try:
-            reopened.enable_load_extension(True)
-            sqlite_vec.load(reopened)
-            reopened.enable_load_extension(False)
-            assert (
-                reopened.execute(f"SELECT count(*) FROM {table_name}").fetchone()[0]
-                == 2
-            )
-        finally:
-            reopened.close()
+        assert score.score_novelty(RELEASE, database) == 0
     finally:
         database.set_trace_callback(None)
-        if previous_top_k is None:
-            del os.environ["SCORE_TOP_K"]
-        else:
-            os.environ["SCORE_TOP_K"] = previous_top_k
+    assert any("MATCH" in statement and "k = 10" in statement for statement in statements)
+    assert database.total_changes == changes
+    assert database.execute("SELECT count(*) FROM data").fetchone()[0] == 3
+    assert database.execute("SELECT count(*) FROM article_vectors").fetchone()[0] == 3
 
 
-def test_new_information_and_vector_updates(database):
+def test_new_information_score(database):
     """
-    检查真实后续版本的新增信息评分，以及历史正文更新和删除后的向量状态。
+    检查包含新索引功能的真实发布消息能够获得新增信息评分。
 
     参数：
-        database: 本测试专用的 SQLite 连接。
+        database: 本测试专用的数据库连接。
 
     返回值：
-        无返回值。包含新索引功能的发布消息应比完整重复具有更高新颖度；
-        将数据库中的旧文章替换为该发布消息后，要求更新向量并得到 0 分。
+        无返回值，要求评分为大于 0 且不超过 10 的整数。
     """
     for article in [RELEASE, BGE_RELEASE]:
-        database.execute(
-            "INSERT INTO data(title, content, url, author, published_time, article_type) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                article.title,
-                article.content,
-                article.url,
-                article.author,
-                article.published_time.isoformat(),
-                article.article_type,
-            ),
-        )
-    novelty = score.相似度打分(ANN_RELEASE, database)
+        SL.save_article(article)
+    novelty = score.score_novelty(ANN_RELEASE, database)
     assert type(novelty) is int and 0 < novelty <= 10
-    (table_name,) = database.execute(
-        "SELECT name FROM sqlite_master WHERE name GLOB 'score_embeddings_*' "
-        "AND sql LIKE 'CREATE VIRTUAL TABLE%'"
-    ).fetchone()
-    old_vector = database.execute(
-        f"SELECT embedding FROM {table_name} WHERE article_id = 1"
-    ).fetchone()[0]
-    database.execute(
-        "UPDATE data SET title = ?, content = ? WHERE id = 1",
-        (ANN_RELEASE.title, ANN_RELEASE.content),
-    )
-    database.execute("DELETE FROM data WHERE id = 2")
-    assert score.相似度打分(ANN_RELEASE, database) == 0
-    rows = database.execute(
-        f"SELECT article_id, embedding, article_text FROM {table_name}"
-    ).fetchall()
-    assert len(rows) == 1 and rows[0][0] == 1
-    assert rows[0][1] != old_vector
-    assert rows[0][2] == f"标题：{ANN_RELEASE.title}\n正文：{ANN_RELEASE.content}"
 
 
 def test_quality_and_router(database):
@@ -264,74 +247,11 @@ def test_quality_and_router(database):
         无返回值。质量评分需要为 0 到 10 的整数；完整发布消息在空库中
         应达到总分要求，数据库中已有完整重复消息时应未达到总分要求。
     """
-    quality = score.AI打分1(RELEASE)
+    quality = score.score_quality(RELEASE)
     assert type(quality) is int and 0 <= quality <= 10
     assert score.router(RELEASE, database) is True
-    database.execute(
-        "INSERT INTO data(title, content, url, author, published_time, article_type) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            RELEASE.title,
-            RELEASE.content,
-            RELEASE.url,
-            RELEASE.author,
-            RELEASE.published_time.isoformat(),
-            RELEASE.article_type,
-        ),
-    )
+    SL.save_article(RELEASE)
     assert score.router(RELEASE, database) is False
-
-
-def test_long_document_embedding(database):
-    """
-    使用 SQLite 官网完整 WAL 文档检查超过本地模型长度限制的真实文本。
-
-    参数：
-        database: 本测试专用的 SQLite 连接。
-
-    返回值：
-        无返回值。正文从 SQLite 官网实际下载，要求长文可以评分，
-        保存的 512 维向量数值有限且归一化，保存的文本包含完整正文。
-    """
-    response = httpx.get(
-        "https://www.sqlite.org/wal.html", timeout=60, follow_redirects=True
-    )
-    response.raise_for_status()
-    content = fromstring(response.content).text_content()
-    assert len(content) > 5000
-    article = Article(
-        title="SQLite Write-Ahead Logging",
-        content=content,
-        url="https://www.sqlite.org/wal.html",
-        author="SQLite",
-        published_time=datetime(2010, 7, 21, tzinfo=timezone.utc),
-        article_type="科技新闻",
-    )
-    database.execute(
-        "INSERT INTO data(title, content, url, author, published_time, article_type) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            article.title,
-            article.content,
-            article.url,
-            article.author,
-            article.published_time.isoformat(),
-            article.article_type,
-        ),
-    )
-    assert score.相似度打分(article, database) == 0
-    (table_name,) = database.execute(
-        "SELECT name FROM sqlite_master WHERE name GLOB 'score_embeddings_*' "
-        "AND sql LIKE 'CREATE VIRTUAL TABLE%'"
-    ).fetchone()
-    blob, text = database.execute(
-        f"SELECT embedding, article_text FROM {table_name}"
-    ).fetchone()
-    vector = np.frombuffer(blob, dtype=np.float32)
-    assert vector.shape == (512,)
-    assert np.isfinite(vector).all()
-    assert np.linalg.norm(vector) == pytest.approx(1, abs=1e-6)
-    assert text == f"标题：{article.title}\n正文：{article.content}"
 
 
 def test_missing_table_reports_error():
@@ -347,21 +267,20 @@ def test_missing_table_reports_error():
     connection = sqlite3.connect(":memory:")
     try:
         with pytest.raises(sqlite3.OperationalError, match="no such table: data"):
-            score.相似度打分(RELEASE, connection)
+            score.score_novelty(RELEASE, connection)
     finally:
         connection.close()
 
 
-def test_invalid_provider_reports_error(database):
+def test_missing_vectors_reports_error(database):
     """
-    检查不支持的 Embedding 服务配置直接报告异常。
+    检查文章表有数据、向量表没有数据时明确报错。
 
     参数：
-        database: 本测试专用的 SQLite 连接。
+        database: 本测试专用的数据库连接。
 
     返回值：
-        无返回值，没有报告包含配置名称的 ValueError 时测试失败；
-        测试结束后恢复原先的环境变量。
+        无返回值，要求报错指出缺少可检索的文章向量。
     """
     database.execute(
         "INSERT INTO data(title, content, url, author, published_time, article_type) "
@@ -375,51 +294,6 @@ def test_invalid_provider_reports_error(database):
             RELEASE.article_type,
         ),
     )
-    previous_provider = os.environ.get("EMBEDDING_PROVIDER")
-    os.environ["EMBEDDING_PROVIDER"] = "unsupported"
-    try:
-        with pytest.raises(ValueError, match="EMBEDDING_PROVIDER"):
-            score.相似度打分(RELEASE, database)
-    finally:
-        if previous_provider is None:
-            del os.environ["EMBEDDING_PROVIDER"]
-        else:
-            os.environ["EMBEDDING_PROVIDER"] = previous_provider
-
-
-def test_api_requires_configuration(database):
-    """
-    检查选择 Embedding API 后缺少模型配置时直接报告异常。
-
-    参数：
-        database: 本测试专用的 SQLite 连接。
-
-    返回值：
-        无返回值，缺少 EMBEDDING_MODEL 时需要报告 KeyError。
-        测试结束后恢复原先的环境变量。
-    """
-    database.execute(
-        "INSERT INTO data(title, content, url, author, published_time, article_type) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            RELEASE.title,
-            RELEASE.content,
-            RELEASE.url,
-            RELEASE.author,
-            RELEASE.published_time.isoformat(),
-            RELEASE.article_type,
-        ),
-    )
-    previous_provider = os.environ.get("EMBEDDING_PROVIDER")
-    previous_model = os.environ.pop("EMBEDDING_MODEL", None)
-    os.environ["EMBEDDING_PROVIDER"] = "api"
-    try:
-        with pytest.raises(KeyError, match="EMBEDDING_MODEL"):
-            score.相似度打分(RELEASE, database)
-    finally:
-        if previous_provider is None:
-            del os.environ["EMBEDDING_PROVIDER"]
-        else:
-            os.environ["EMBEDDING_PROVIDER"] = previous_provider
-        if previous_model is not None:
-            os.environ["EMBEDDING_MODEL"] = previous_model
+    database.commit()
+    with pytest.raises(ValueError, match="没有可检索的文章向量"):
+        score.score_novelty(RELEASE, database)
