@@ -269,7 +269,7 @@ def test_produce_image_article_variants(
             "all-exact-3-largest", "exact", 32, 3, "largest", True,
             id="all-exact-3-largest",
         ),
-        pytest.param("all-beam-64", "beam", 64, 1, "blank", True, id="all-beam-64"),
+        pytest.param("all-beam-64", "beam", 64, 3, "blank", True, id="all-beam-64"),
     ],
 )
 def test_compose_pages_saves_png(
@@ -284,21 +284,27 @@ def test_compose_pages_saves_png(
         case: 搜索配置的名称，用作输出目录名称。
         search: 使用 beam 束搜索或 exact 精确搜索。
         beam_width: 束搜索保留的搜索宽度，精确搜索忽略这个参数。
-        min_image_cells: 每张图片至少占用多少格，束搜索使用 1，精确搜索使用 1、2、3、4。
+        min_image_cells: 每张图片至少占用多少格，全部素材的两组测试均使用 3。
         corner_policy: blank 优先使第一页左下角留白，largest 最大化该位置的空白矩形。
         all_material: True 时使用全部文章和图片，按照文章编号顺序轮流分配图片，
-            每张图片使用一次。False 时使用 text1、text2、text3，每篇使用
-            按文件名排列的连续两张图片，共使用前六张图片。
+            每张图片使用一次，JPG 使用 photo，其余 PNG 使用 chart。
+            两组均限制裁剪损失或图片区域内部留白比例最多为 0.20，
+            精确搜索的 quality_budget 设置为 None。
+            False 时使用 text1、text2、text3，每篇使用按文件名排列的
+            连续两张图片，共使用前六张图片。
 
     返回值：
         无返回值。实际调用 publish() 分配区域，再调用 compose_pages()
-        生成完整页面，保存到 tests/output_publish/search-comparison/<配置>/page-<页码>.png。
+        生成完整页面，全部素材测试保存到
+        tests/output_publish/image-types-comparison/<配置>/page-<页码>.png，
+        三篇文章测试保存到 tests/output_publish/search-comparison/<配置>/page-<页码>.png。
         检查全部正文和图片进入排版、同页区域互不重叠、至少一页包含多篇文章，
         并将整页中每个区域的像素与对应文章单独生成的图片逐一比较。
         检查页面为 2480×3508 像素，保存的 PNG 包含 300 DPI，重新读取后
         像素内容完整保留。检查图片达到最小格子数，精确搜索报告 optimal=True，
         并检查其目标值与实际页数、文章区域面积和第一页空白矩形一致。
-        metrics.json 保存配置、素材来源、搜索耗时、页数、文章区域和图片面积。
+        metrics.json 保存配置、素材来源、图片类型、搜索耗时、页数、
+        文章区域、图片面积及按实际图片区域计算的比例损失。
         终端打印文章位置及输出路径，再次运行覆盖同名图片及数据文件。
     """
     articles, paths, source_images = publication_material
@@ -307,9 +313,14 @@ def test_compose_pages_saves_png(
     for index, name in enumerate(names):
         indices = (list(range(index, len(paths), len(names))) if all_material
                    else [index * 2, index * 2 + 1])
-        inputs.append(articles[name].model_copy(update={
+        inputs.append(Article.model_validate({
+            **dict(articles[name]),
             "image": [source_images[position] for position in indices],
             "image_url": [paths[position].as_uri() for position in indices],
+            "image_types": [
+                "photo" if paths[position].suffix.lower() in (".jpg", ".jpeg") else "chart"
+                for position in indices
+            ],
         }))
     if all_material:
         assert len(inputs) == len(articles)
@@ -325,7 +336,9 @@ def test_compose_pages_saves_png(
         beam_width=beam_width,
         search=search,
         min_image_cells=min_image_cells,
+        max_image_crop_loss=0.20,
         corner_policy=corner_policy,
+        quality_budget=None if all_material and search == "exact" else 50000,
     )
     print(
         f"开始排版 {len(inputs)} 篇完整文章，"
@@ -352,6 +365,8 @@ def test_compose_pages_saves_png(
         for article_index, (article, layout) in enumerate(zip(inputs, layouts), start=1):
             assert layout.title == article.title
             assert layout.content == article.content
+            assert layout.image_types == article.image_types
+            assert tuple(layout.prepared.image_types) == tuple(article.image_types)
             assert len(layout.locations) == len(layout.plans) == len(layout.size)
             assert layout.prepared.done(layout.plans[-1].end)
             assert [line for plan in layout.plans for line, _, _ in plan.text] == list(
@@ -364,13 +379,25 @@ def test_compose_pages_saves_png(
                              for _, _, _, width, height in plan.images]
             assert len(picture_cells) == len(article.image)
             assert all(cells >= min_image_cells for cells in picture_cells)
+            # 使用实际内边距后的像素尺寸检查照片裁剪或图表内部留白比例。
+            picture_losses = []
+            for plan in layout.plans:
+                for image_index, _, _, width, height in plan.images:
+                    photo = layout.prepared.photos[image_index]
+                    source_area = photo.width * (height * PX_PER_GRID - 24)
+                    target_area = photo.height * (width * PX_PER_GRID - 24)
+                    loss = 1 - min(source_area, target_area) / max(source_area, target_area)
+                    assert loss <= settings.max_image_crop_loss + 1e-12
+                    picture_losses.append(loss)
             article_details.append({
                 "title": article.title,
                 "source": article.url,
                 "images": article.image_url,
+                "image_types": article.image_types,
                 "regions": layout.size,
                 "locations": layout.locations,
                 "picture_cells": picture_cells,
+                "picture_losses": picture_losses,
             })
             print(f"文章 {article_index}：{article.title}；区域：{layout.size}")
             regions = layout.produce_image()
@@ -422,7 +449,8 @@ def test_compose_pages_saves_png(
             assert tuple(search_stats["objective"]) == (
                 len(pages), allocated_cells, corner_penalty
             )
-        directory = ROOT / f"tests/output_publish/search-comparison/{case}"
+        output_group = "image-types-comparison" if all_material else "search-comparison"
+        directory = ROOT / f"tests/output_publish/{output_group}/{case}"
         directory.mkdir(parents=True, exist_ok=True)
         for page_number, page in enumerate(pages, start=1):
             assert isinstance(page, ImageType)

@@ -3,14 +3,47 @@
 from dataclasses import dataclass
 from functools import lru_cache
 from bisect import bisect_right
-from math import ceil
+from math import ceil, isfinite
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 from markdown_it import MarkdownIt
 
 PX = 496
 PAD = 12
 R, C = 6, 5
-FULL = (1 << 30) - 1
+FULL = (1 << (R * C)) - 1
+DEFAULT_MIN_IMAGE_CELLS = 3
+DEFAULT_MAX_IMAGE_CROP_LOSS = 0.20
+
+
+def image_pixel_size(w, h):
+    """The actual padded image box, also used by the renderer."""
+    return w * PX - 2 * PAD, h * PX - 2 * PAD
+
+
+def crop_loss(image, w, h):
+    """Fraction lost by a centered aspect-preserving crop, or left blank
+    by contain(), ignoring rounding to whole pixels."""
+    tw, th = image_pixel_size(w, h)
+    if min(image.width, image.height, tw, th) <= 0:
+        raise ValueError("Image and target dimensions must be positive.")
+    a, b = image.width * th, image.height * tw
+    return (max(a, b) - min(a, b)) / max(a, b)
+
+
+def validate_image_constraints(min_cells, max_crop_loss):
+    if type(min_cells) is not int or not 1 <= min_cells <= R * C:
+        raise ValueError(f"min_image_cells must be an integer in [1, {R*C}].")
+    if not isfinite(max_crop_loss) or not 0 <= max_crop_loss < 1:
+        raise ValueError("max_image_crop_loss must be in [0, 1).")
+
+
+def allowed_image_sizes(image, min_cells=DEFAULT_MIN_IMAGE_CELLS,
+                        max_crop_loss=DEFAULT_MAX_IMAGE_CROP_LOSS):
+    """All legal (width, height) shapes on the page, without an extra side cap."""
+    validate_image_constraints(min_cells, max_crop_loss)
+    return tuple((w, h) for w in range(1, C+1) for h in range(1, R+1)
+                 if w*h >= min_cells and crop_loss(image, w, h) <= max_crop_loss)
+
 
 @dataclass(frozen=True)
 class ArticleState:
@@ -65,6 +98,13 @@ class PreparedArticle:
     def __init__(self, article, body_font, title_font, words_per_cell=100):
         self.article = article
         self.photos = tuple(ImageOps.exif_transpose(im) for im in (article.image or []))
+        types = getattr(article, "image_types", None)
+        self.image_types = tuple(types) if types is not None else ("photo",) * len(self.photos)
+        # Recheck here because callers can mutate the Pydantic model after creation.
+        if len(self.image_types) != len(self.photos):
+            raise ValueError("image_types must contain exactly one type per image.")
+        if any(t not in ("photo", "chart") for t in self.image_types):
+            raise ValueError("image_types entries must be 'photo' or 'chart'.")
         self.body_font = body_font
         self.title_font = title_font
         self.line_height = max(sum(body_font.getmetrics()) + 3,
@@ -83,9 +123,32 @@ class PreparedArticle:
                 and state.image_offset == len(self.photos)
                 and not state.title_pending)
 
+    @lru_cache(maxsize=4096)
+    def image_sizes(self, min_cells=DEFAULT_MIN_IMAGE_CELLS,
+                    max_crop_loss=DEFAULT_MAX_IMAGE_CROP_LOSS):
+        """One candidate tuple per EXIF-normalized image; fail before search
+        if a hard constraint cannot be met, never silently relax it."""
+        validate_image_constraints(min_cells, max_crop_loss)
+        result = []
+        for i, im in enumerate(self.photos):
+            sizes = allowed_image_sizes(im, min_cells, max_crop_loss)
+            if not sizes:
+                raise ValueError(
+                    f"Article {self.article.title!r}, image {i+1} "
+                    f"({im.width}x{im.height}, {self.image_types[i]}): "
+                    f"no legal grid shape on a {C}x{R} page with "
+                    f"min_image_cells={min_cells}, "
+                    f"max_image_crop_loss={max_crop_loss}. "
+                    "Adjust the constraints or preprocess the source image."
+                )
+            result.append(sizes)
+        return tuple(result)
+
     @lru_cache(maxsize=2048)
-    def region(self, state, w, h):
+    def region(self, state, w, h, min_cells=DEFAULT_MIN_IMAGE_CELLS,
+               max_crop_loss=DEFAULT_MAX_IMAGE_CROP_LOSS):
         """Return a bounded set of alternatives, including different image counts."""
+        allowed_by_photo = self.image_sizes(min_cells, max_crop_loss)
         titles = self.titles[w] if state.title_pending else ()
         th = len(titles)*self.title_line_height + (PAD if titles else 0)
         if th + 2*PAD > h*PX:
@@ -97,21 +160,20 @@ class PreparedArticle:
         all_variants = list(variants)
         for idx in range(state.image_offset, len(self.photos)):
             im = self.photos[idx]
-            ratio = im.width/im.height
             nxt = []
             for occupied, placements, cost in variants:
-                for iw in range(1, min(w,3)+1):
-                    for ih in range(1,min(h,3)+1):
-                        loss = 1-min(ratio/(iw/ih),(iw/ih)/ratio)
-                        # Extreme aspect ratios remain feasible: contain instead of crop.
-                        score = loss + .20*abs(iw*ih-4)/4
-                        for y in range(reserved,h-ih+1):
-                            for x in range(w-iw,-1,-1):
-                                m = mask_at(x,y,iw,ih,w)
-                                if m & occupied:
-                                    continue
-                                nxt.append((occupied|m, placements+((idx,x,y,iw,ih),),
-                                            cost+score+.001*(y*w+w-1-x)))
+                for iw, ih in allowed_by_photo[idx]:
+                    if iw > w or ih > h-reserved:
+                        continue
+                    loss = crop_loss(im, iw, ih)
+                    score = loss + .20*abs(iw*ih-4)/4
+                    for y in range(reserved,h-ih+1):
+                        for x in range(w-iw,-1,-1):
+                            m = mask_at(x,y,iw,ih,w)
+                            if m & occupied:
+                                continue
+                            nxt.append((occupied|m, placements+((idx,x,y,iw,ih),),
+                                        cost+score+.001*(y*w+w-1-x)))
             if not nxt:
                 break
             # Beam search: retain distinct occupancy patterns.
@@ -162,27 +224,31 @@ class PreparedArticle:
                           fill='black',anchor='lt')
         for idx,x,y,w,h in plan.images:
             im = self.photos[idx].convert('RGB')
-            size = (w*PX-2*PAD,h*PX-2*PAD)
-            ratio = im.width/im.height
-            target = size[0]/size[1]
-            loss = 1-min(ratio/target,target/ratio)
-            if loss <= .25:
-                im = ImageOps.fit(im,size,method=Image.Resampling.LANCZOS)
+            size = image_pixel_size(w, h)
+            # Both solvers enforce the same padded-box ratio constraint.
+            # The image type determines rendering, not feasibility.
+            if self.image_types[idx] == "photo":
+                im = ImageOps.fit(im, size, method=Image.Resampling.LANCZOS)
             else:
-                im = ImageOps.contain(im,size,method=Image.Resampling.LANCZOS)
+                im = ImageOps.contain(im, size, method=Image.Resampling.LANCZOS)
             canvas.paste(im,(x*PX+PAD+(size[0]-im.width)//2,
                              y*PX+PAD+(size[1]-im.height)//2))
         for i,x,y in plan.text:
             draw.text((x,y),self.lines[i],font=self.body_font,fill='black',anchor='lt')
         return canvas
 
-def solve_articles(articles, *, beam_width=64):
+def solve_articles(articles, *, beam_width=64,
+                   min_image_cells=DEFAULT_MIN_IMAGE_CELLS,
+                   max_image_crop_loss=DEFAULT_MAX_IMAGE_CROP_LOSS):
     """Page-by-page beam search. One rectangle per article per page.
     Returns pages with legacy records and actual plans by article ID.
     Not a proof of global optimality.
     """
     if beam_width<1:
         raise ValueError('beam_width must be positive')
+    validate_image_constraints(min_image_cells, max_image_crop_loss)
+    for article in articles:
+        article.image_sizes(min_image_cells, max_image_crop_loss)
     n = len(articles)
     if not n:
         return []
@@ -233,7 +299,7 @@ def solve_articles(articles, *, beam_width=64):
                     for w,h in sizes:
                         if w*h>30-occupied.bit_count():
                             break
-                        plans=a.region(s,w,h)
+                        plans=a.region(s,w,h,min_image_cells,max_image_crop_loss)
                         if not plans:
                             continue
                         # Keep several positions to avoid committing to a bad shape.

@@ -8,7 +8,10 @@ from PIL import Image, ImageFont
 from PIL.Image import Image as ImageType
 from pydantic import BaseModel, Field
 from .utils import Article
-from .utils.article_layout import PreparedArticle, PX
+from .utils.article_layout import (
+    PreparedArticle, PX, R, C, DEFAULT_MIN_IMAGE_CELLS,
+    DEFAULT_MAX_IMAGE_CROP_LOSS,
+)
 from .utils.layout import solve, solve_articles, solve_articles_exact
 
 PX_PER_GRID = PX
@@ -21,7 +24,11 @@ class NewspaperGridLayout(BaseModel):
     title_font_size: int | None = Field(default=None, gt=0)
     beam_width: int = Field(default=32, gt=0)
     search: Literal["beam", "exact"] = "beam"
-    min_image_cells: int = Field(default=1, ge=1, le=9)
+    min_image_cells: int = Field(default=DEFAULT_MIN_IMAGE_CELLS, ge=1, le=R*C)
+    max_image_crop_loss: float = Field(
+        default=DEFAULT_MAX_IMAGE_CROP_LOSS, ge=0, lt=1,
+        description="Maximum crop loss for photos / blank fraction for charts",
+    )
     corner_policy: Literal["blank", "largest", "none"] = "blank"
     quality_budget: int | None = Field(default=50000, ge=0)
     max_states: int | None = Field(default=None, gt=0)
@@ -31,6 +38,7 @@ class SingleNewsLayout:
         self.title = data.title
         self.content = data.content
         self.image = data.image
+        self.image_types = data.image_types
         self.size = list(size)  # grid units, as in existing get_article_layout_sizes
         self.prepared = prepared
         self.plans = tuple(plans)
@@ -71,9 +79,9 @@ def create_article_layout(content, output_size, config=None):
     from .utils.article_layout import ArticleState
     if config.search == "exact":
         from .utils.exact_layout import Local
-        local = Local(p, config.min_image_cells)
-    elif config.min_image_cells != 1:
-        raise ValueError("min_image_cells > 1 requires search='exact'")
+        local = Local(p, config.min_image_cells, config.max_image_crop_loss)
+    else:
+        p.image_sizes(config.min_image_cells, config.max_image_crop_loss)
     @lru_cache(maxsize=None)
     def search(k,state):
         if k==len(output_size):
@@ -84,7 +92,7 @@ def create_article_layout(content, output_size, config=None):
         if p.done(state):
             return ()
         candidates = (local.for_shape(state,w,h) if config.search == "exact"
-                      else p.region(state,w,h))
+                      else p.region(state,w,h,config.min_image_cells,config.max_image_crop_loss))
         for candidate in sorted(candidates,key=lambda x:(x.end.image_offset,x.end.text_offset),reverse=True):
             tail=search(k+1,candidate.end)
             if tail is not None:
@@ -107,14 +115,17 @@ def publish(datus: list[Article], newspaperGridLayout: NewspaperGridLayout, *, s
     if config.search == "exact":
         pages=solve_articles_exact(
             prepared,min_image_cells=config.min_image_cells,
+            max_image_crop_loss=config.max_image_crop_loss,
             corner_policy=config.corner_policy,quality_budget=config.quality_budget,
             max_states=config.max_states,stats=search_stats,
         )
     else:
-        if config.min_image_cells != 1 or config.corner_policy != "blank":
-            raise ValueError("Custom picture/corner constraints require search='exact'")
+        if config.corner_policy != "blank":
+            raise ValueError("Custom corner constraints require search='exact'")
         t=perf_counter()
-        pages=solve_articles(prepared,beam_width=config.beam_width)
+        pages=solve_articles(prepared,beam_width=config.beam_width,
+                             min_image_cells=config.min_image_cells,
+                             max_image_crop_loss=config.max_image_crop_loss)
         if search_stats is not None:
             search_stats.update(optimal=False,seconds=perf_counter()-t)
     plans=[[] for _ in datus]

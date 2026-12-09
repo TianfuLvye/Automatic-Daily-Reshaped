@@ -14,14 +14,17 @@ from itertools import count
 from math import ceil
 from time import perf_counter
 
-from .article_layout import ArticleState, RegionLayout, PX, PAD, R, C, mask_at
+from .article_layout import (
+    ArticleState, RegionLayout, PX, PAD, R, C, mask_at, crop_loss,
+    validate_image_constraints, DEFAULT_MIN_IMAGE_CELLS,
+    DEFAULT_MAX_IMAGE_CROP_LOSS,
+)
 
 CELLS = R*C
 CORNER = 1 << ((R-1)*C)
 START = ArticleState()
 SHAPES = tuple(sorted(((w,h) for w in range(1,C+1) for h in range(1,R+1)),
                       key=lambda s:(s[0]*s[1],s)))
-SIZES = tuple((w,h) for w in range(1,4) for h in range(1,4))
 
 def area(s):
     return s[0]*s[1]
@@ -112,6 +115,7 @@ class Geometry:
         return tuple((c*PX+PAD,y) for c in range(self.w)
                      for y in self.column_positions((mask>>(c*self.h))&self.low))
 
+    @lru_cache(maxsize=8192)
     def placements(self,shapes):
         return tuple((local_mask(x,y,w,h,self.h),(x,y,w,h))
                      for w,h in shapes
@@ -127,22 +131,40 @@ class Template:
     capacity: int
     boxes: tuple
 
-@lru_cache(maxsize=4096)
-def profiles(w,h,th,lh,min_cells,max_photos):
-    """One maximum-capacity witness per exact picture count.
+def minimal_sizes(allowed):
+    """A contained, still-legal shape is sufficient for text-capacity feasibility."""
+    return tuple(s for s in allowed if not any(
+        t != s and t[0] <= s[0] and t[1] <= s[1] for t in allowed))
 
-    A permitted rectangle can be shrunk to any permitted contained rectangle.
-    Shrinking never decreases text capacity, so feasibility uses only
-    componentwise-minimal allowed sizes. All sizes are restored at refinement.
+
+def profile_shapes(w, h, reserved, minimal_by_photo):
+    """Canonical feasible prefix; identical sequences share the global cache."""
+    result = []
+    remaining = w * (h - reserved)
+    for allowed in minimal_by_photo:
+        fits = tuple(s for s in allowed if s[0] <= w and s[1] <= h-reserved)
+        if not fits:
+            break
+        remaining -= min(map(area, fits))
+        if remaining < 0:
+            break
+        result.append(fits)
+    return tuple(result)
+
+
+@lru_cache(maxsize=4096)
+def profiles(w,h,th,lh,allowed_by_photo):
+    """Maximum text capacity for each exact ordered picture-prefix length.
+
+    Cache keys include each next image's legal minimal shapes (not its identity
+    or raw aspect ratio). The full legal sets are used by final refinement.
+    Only strict containment dominance is used; no beam or position cutoff.
     """
     if th+2*PAD>h*PX:
         return ()
     g=geometry(w,h,th,lh)
-    allowed=tuple(s for s in SIZES if area(s)>=min_cells)
-    minimal=tuple(s for s in allowed if not any(
-        t!=s and t[0]<=s[0] and t[1]<=s[1] for t in allowed))
-    limit=min(max_photos,w*(h-g.reserved)//min_cells)
-    if min_cells==1:
+    limit=len(allowed_by_photo)
+    if limit and all(s == ((1,1),) for s in allowed_by_photo):
         # Exact knapsack over the <=6-bit patterns of each column.
         # This avoids enumerating C(30,k) equivalent sets of unit pictures.
         choices={}
@@ -168,12 +190,12 @@ def profiles(w,h,th,lh,min_cells,max_photos):
             (x,y,1,1) for y in range(h) for x in range(w-1,-1,-1)
             if dp[k][1]&(1<<(x*h+y))))
             for k in range(max(dp)+1))
-    # Exact union-mask DP for larger minimum picture sizes. Images have the
-    # same feasibility constraints; their identity affects only visual score.
-    placements=g.placements(minimal)
+    # Exact mask DP: image order is fixed, and for a given prefix the
+    # occupied mask fully determines future placements and text capacity.
     layer={0:()}
     result=[Template(g.capacity(0),())]
-    for k in range(1,limit+1):
+    for allowed in allowed_by_photo:
+        placements=g.placements(allowed)
         nxt={}
         for mask,boxes in layer.items():
             for m,b in placements:
@@ -205,87 +227,96 @@ class Option:
 
 class Local:
     """Exact article profiles and relaxed minimum-cell bound."""
-    def __init__(self,article,min_cells):
+    def __init__(self,article,min_cells=DEFAULT_MIN_IMAGE_CELLS,
+                 max_image_crop_loss=DEFAULT_MAX_IMAGE_CROP_LOSS):
         self.a=article
         self.min_cells=min_cells
+        self.max_image_crop_loss=max_image_crop_loss
         self.lines=len(article.lines)
         self.photos=len(article.photos)
+        self.image_sizes=article.image_sizes(min_cells,max_image_crop_loss)
+        self.minimal_by_photo=tuple(minimal_sizes(s) for s in self.image_sizes)
         self.catalog={}
         for title in (False,True):
             for w,h in SHAPES:
                 th=self.title_height(title,w)
-                self.catalog[title,w,h]=profiles(
-                    w,h,th,article.line_height,min_cells,self.photos)
-        if not any(self.catalog[True,w,h] for w,h in SHAPES):
-            raise ValueError("Title cannot fit in any region.")
+                g=geometry(w,h,th,article.line_height)
+                for offset in range(self.photos+1):
+                    shapes=profile_shapes(w,h,g.reserved,self.minimal_by_photo[offset:])
+                    self.catalog[title,offset,w,h]=profiles(
+                        w,h,th,article.line_height,shapes)
+        if not any(self.catalog[True,0,w,h] for w,h in SHAPES):
+            raise ValueError(f"Article {article.article.title!r}: title cannot fit in any region.")
         if self.lines and not any(
-            self.catalog[False,w,h][0].capacity>0 for w,h in SHAPES):
-            raise ValueError("Body font/line height cannot fit in any region.")
-        if self.photos and not any(
-            len(self.catalog[False,w,h])>1 for w,h in SHAPES):
-            raise ValueError("Picture constraints cannot fit in any region.")
+            self.catalog[False,0,w,h][0].capacity>0 for w,h in SHAPES):
+            raise ValueError(f"Article {article.article.title!r}: body line cannot fit in any region.")
         self._build_lower_bound()
 
     def title_height(self,pending,w):
         titles=self.a.titles[w] if pending else ()
         return len(titles)*self.a.title_line_height+(PAD if titles else 0)
 
-    def _relaxed_items(self,title):
+    def _relaxed_items(self,offset,title):
         best={}
         for w,h in SHAPES:
-            for k,t in enumerate(self.catalog[title,w,h]):
+            for k,t in enumerate(self.catalog[title,offset,w,h]):
                 key=(k,w*h)
                 best[key]=max(best.get(key,-1),t.capacity)
-        # A cheaper item with equal/higher capacity for the same picture
-        # count dominates in the relaxed problem.
+        # In the relaxed problem, a cheaper rectangle with >= capacity for
+        # the same *ordered* photo prefix dominates a more expensive item.
         result=[]
-        for k in range(self.photos+1):
-            high=-1
-            for (q,s),v in sorted(best.items()):
-                if q==k and v>high:
-                    result.append((k,s,v))
-                    high=v
+        high={}
+        for (k,cells),capacity in sorted(best.items()):
+            if capacity>high.get(k,-1):
+                if title or k or capacity:
+                    result.append((k,cells,capacity))
+                high[k]=capacity
         return tuple(result)
 
     def _build_lower_bound(self):
-        # cap[k][b]: max lines with exactly k photos and at most b cells
-        # distributed over arbitrary independent, title-free rectangles.
-        # title_cap: same but first rectangle must carry the title.
+        """Exact cell cost in a relaxed problem ignoring page packing.
+
+        cap[i][b] is the maximum number of text lines that can accompany
+        all photos i..p-1 within b cells of independent title-free rectangles.
+        title_cap[i][b] additionally requires the first rectangle to carry
+        the title. We consume ordered prefixes, so heterogeneous photos
+        cannot accidentally inherit a bound for some other suffix.
+        """
         p=self.photos
-        items=self._relaxed_items(False)
-        title_items=self._relaxed_items(True)
-        self.cap=[[0] if k==0 else [-1] for k in range(p+1)]
+        items=[self._relaxed_items(i,False) for i in range(p+1)]
+        title_items=[self._relaxed_items(i,True) for i in range(p+1)]
+        self.cap=[[0] if i==p else [-1] for i in range(p+1)]
         self.title_cap=[[-1] for _ in range(p+1)]
         b=0
-        while min(self.cap[p][-1],self.title_cap[p][-1])<self.lines:
+        # Every photo has at least one full-page legal shape; the title and
+        # text were validated separately. Independent rectangles can thus
+        # always meet these bounds in finitely many cells.
+        while min(t[-1] for t in self.cap+self.title_cap)<self.lines:
             b+=1
-            for k in range(p+1):
-                value=self.cap[k][-1]
-                for q,s,v in items:
-                    if q<=k and s<=b:
-                        prev=self.cap[k-q][b-s]
+            for i in range(p+1):
+                value=self.cap[i][-1]
+                for k,cells,capacity in items[i]:
+                    if cells<=b:
+                        prev=self.cap[i+k][b-cells]
                         if prev>=0:
-                            value=max(value,prev+v)
-                self.cap[k].append(value)
-                value=self.title_cap[k][-1]
-                for q,s,v in title_items:
-                    if q<=k and s<=b:
-                        prev=self.cap[k-q][b-s]
+                            value=max(value,prev+capacity)
+                self.cap[i].append(value)
+                value=self.title_cap[i][-1]
+                for k,cells,capacity in title_items[i]:
+                    if cells<=b:
+                        prev=self.cap[i+k][b-cells]
                         if prev>=0:
-                            value=max(value,prev+v)
-                self.title_cap[k].append(value)
-        # Each subset of photos can be removed without reducing capacity.
-        # Thus this budget also suffices for all reachable residual states.
+                            value=max(value,prev+capacity)
+                self.title_cap[i].append(value)
 
     def lower_bound(self,state):
         remain=self.lines-state.text_offset
-        k=self.photos-state.image_offset
         table=self.title_cap if state.title_pending else self.cap
-        return bisect_left(table[k],remain)
+        return bisect_left(table[state.image_offset],remain)
 
     def for_shape(self,state,w,h):
         result=[]
-        for k,t in enumerate(self.catalog[state.title_pending,w,h]):
+        for k,t in enumerate(self.catalog[state.title_pending,state.image_offset,w,h]):
             if state.image_offset+k>self.photos:
                 break
             end=ArticleState(min(self.lines,state.text_offset+t.capacity),
@@ -317,17 +348,15 @@ class Local:
         k=len(boxes)
         if not k or budget==0:
             return boxes
-        allowed=tuple(s for s in SIZES if area(s)>=self.min_cells)
-        placements=g.placements(allowed)
         def score(j,b):
             x,y,w,h=b
             im=self.a.photos[start.image_offset+j]
-            ratio=im.width/im.height
-            loss=1-min(ratio/(w/h),(w/h)/ratio)
+            loss=crop_loss(im,w,h)
             return loss+.20*abs(w*h-4)/4+.001*(y*g.w+g.w-1-x)
         candidates=[tuple(sorted(
-            ((score(j,b),m,b) for m,b in placements),key=lambda x:x[0]))
-            for j in range(k)]
+            ((score(j,b),m,b) for m,b in
+             g.placements(self.image_sizes[start.image_offset+j])),
+            key=lambda x:x[0])) for j in range(k)]
         best=sum(score(j,b) for j,b in enumerate(boxes))
         best_boxes=boxes
         suffix=[0.]*(k+1)
@@ -369,7 +398,9 @@ class Local:
         needed=o.end.text_offset-start.text_offset
         boxes=self._refine(g,start,o.boxes,needed,quality_budget,stats)
         mask=0
-        for x,y,w,h in boxes:
+        for j,(x,y,w,h) in enumerate(boxes):
+            assert (w,h) in self.image_sizes[start.image_offset+j]
+            assert 0<=x<=g.w-w and g.reserved<=y<=g.h-h
             m=local_mask(x,y,w,h,g.h)
             assert not mask&m
             mask|=m
@@ -454,20 +485,22 @@ def _make_page(move,locals_,quality_budget,stats):
             records.append((0,(y+1,x+1,y+1,x+1),0,False))
     return {"records":records,"plans":tuple(plans)}
 
-def solve_articles_exact(articles, *, min_image_cells=1, corner_policy="blank",
-                         quality_budget=50_000, stats=None, max_states=None):
+def solve_articles_exact(articles, *, min_image_cells=DEFAULT_MIN_IMAGE_CELLS,
+                         max_image_crop_loss=DEFAULT_MAX_IMAGE_CROP_LOSS,
+                         corner_policy="blank", quality_budget=50_000,
+                         stats=None, max_states=None):
     """Exact A* / memoized DP over page-boundary article states.
 
-    min_image_cells: hard feasibility constraint (1..9), default matches
-        the old candidate sizes. Higher values change the optimization problem.
+    min_image_cells: hard minimum picture area (1..30).
+    max_image_crop_loss: hard maximum aspect-ratio mismatch, also bounding
+        blank area for chart/contain rendering. No extra image-side limit.
     corner_policy: "blank" (old beam binary preference), "largest"
         (maximize first-page empty bottom-left rectangle), or "none".
     quality_budget: per-region cosmetic refinement node limit, None = unlimited,
         0 = skip. Does not affect global pages/cells/corner optimality.
     max_states: optional guard; if exceeded, raise rather than claim optimality.
     """
-    if not isinstance(min_image_cells,int) or not 1<=min_image_cells<=9:
-        raise ValueError("min_image_cells must be an integer in [1,9].")
+    validate_image_constraints(min_image_cells,max_image_crop_loss)
     if corner_policy not in ("blank","largest","none"):
         raise ValueError("invalid corner_policy")
     if quality_budget is not None and quality_budget<0:
@@ -483,7 +516,7 @@ def solve_articles_exact(articles, *, min_image_cells=1, corner_policy="blank",
     if not n:
         st.update(objective=(0,0,0),optimal=True,seconds=perf_counter()-t0)
         return []
-    loc=[Local(a,min_image_cells) for a in articles]
+    loc=[Local(a,min_image_cells,max_image_crop_loss) for a in articles]
     suffix=[0]*(n+1)
     for i in range(n-1,-1,-1):
         suffix[i]=suffix[i+1]+loc[i].lower_bound(START)

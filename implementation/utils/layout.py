@@ -728,6 +728,6 @@ def solve_articles(*args, **kwargs):
 
 
 def solve_articles_exact(*args, **kwargs):
-    """Image-aware exact optimizer; old solve() and beam solver unchanged."""
+    """Image-aware exact optimizer; legacy pure-text solve() is unchanged."""
     from .exact_layout import solve_articles_exact as implementation
     return implementation(*args, **kwargs)
