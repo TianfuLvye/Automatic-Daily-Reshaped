@@ -721,3 +721,7 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+def solve_articles(*args, **kwargs):
+    from .article_layout import solve_articles as implementation
+    return implementation(*args, **kwargs)
