@@ -725,3 +725,9 @@ if __name__ == '__main__':
 def solve_articles(*args, **kwargs):
     from .article_layout import solve_articles as implementation
     return implementation(*args, **kwargs)
+
+
+def solve_articles_exact(*args, **kwargs):
+    """Image-aware exact optimizer; old solve() and beam solver unchanged."""
+    from .exact_layout import solve_articles_exact as implementation
+    return implementation(*args, **kwargs)

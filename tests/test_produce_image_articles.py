@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
+import json
 from pathlib import Path
+from time import perf_counter
 
 import pytest
 from PIL import Image, ImageChops
@@ -22,24 +24,29 @@ OUTPUT = ROOT / "tests/output_publish/articles"
 @pytest.fixture(scope="module")
 def publication_material():
     """
-    读取用户提供的三篇文章全文和 tests/test_imgs 中的十张真实图片。
+    读取 tests/test_articles 中的全部文章和 tests/test_imgs 中的全部图片。
 
     参数：
         无参数。
 
     返回值：
-        向测试提供 (文章字典, 图片路径列表, PIL 图片列表)。文章字典使用
-        text1、text2、text3 作为键；每篇文章首行中「标题：」之后的内容
+        向测试提供 (文章字典, 图片路径列表, PIL 图片列表)。文章按照文件名中的
+        数字编号排列，字典使用文件名去掉扩展名后的内容作为键。
+        每篇文章首行中「标题：」之后的内容
         用作标题，其余文字完整用作正文。文章来源及时间取自对应本地文件。
         图片按照文件名排列，路径列表和图片列表的位置相互对应。
         测试结束后关闭图片，文件读取失败时直接报告异常。
     """
     articles = {}
-    for name in ("text1", "text2", "text3"):
-        path = ROOT / f"tests/test_articles/{name}.txt"
+    article_paths = sorted(
+        (path for path in (ROOT / "tests/test_articles").iterdir() if path.is_file()),
+        key=lambda path: int(path.stem[4:]),
+    )
+    assert article_paths, "tests/test_articles 中需要提供文章"
+    for path in article_paths:
         title, separator, content = path.read_text(encoding="utf-8").partition("\n")
         assert separator and title.startswith("标题："), f"文章缺少标题行：{path}"
-        articles[name] = Article(
+        articles[path.stem] = Article(
             title=title.removeprefix("标题："),
             content=content,
             url=path.as_uri(),
@@ -49,7 +56,7 @@ def publication_material():
         )
 
     image_directory = ROOT / "tests/test_imgs"
-    paths = sorted([*image_directory.glob("*.png"), *image_directory.glob("*.jpg")])
+    paths = sorted(path for path in image_directory.iterdir() if path.is_file())
     assert len(paths) >= 10, "测试需要 tests/test_imgs 中已有的十张图片"
     images = []
     try:
@@ -248,32 +255,67 @@ def test_produce_image_article_variants(
     assert [image.tobytes() for image in selected_images] == original_pixels
 
 
-@pytest.mark.parametrize("beam_width", [64, 128, 256], ids=lambda width: f"beam-{width}")
-def test_compose_pages_saves_png(publication_material, beam_width):
+@pytest.mark.parametrize(
+    ("case", "search", "beam_width", "min_image_cells", "corner_policy", "all_material"),
+    [
+        pytest.param("beam-64", "beam", 64, 1, "blank", False, id="beam-64"),
+        pytest.param("beam-128", "beam", 128, 1, "blank", False, id="beam-128"),
+        pytest.param("beam-256", "beam", 256, 1, "blank", False, id="beam-256"),
+        pytest.param("exact-1-blank", "exact", 32, 1, "blank", False, id="exact-1-blank"),
+        pytest.param("exact-1-largest", "exact", 32, 1, "largest", False, id="exact-1-largest"),
+        pytest.param("exact-2-largest", "exact", 32, 2, "largest", False, id="exact-2-largest"),
+        pytest.param("exact-4-largest", "exact", 32, 4, "largest", False, id="exact-4-largest"),
+        pytest.param(
+            "all-exact-3-largest", "exact", 32, 3, "largest", True,
+            id="all-exact-3-largest",
+        ),
+        pytest.param("all-beam-64", "beam", 64, 1, "blank", True, id="all-beam-64"),
+    ],
+)
+def test_compose_pages_saves_png(
+    publication_material, case, search, beam_width, min_image_cells, corner_policy,
+    all_material,
+):
     """
-    将三篇完整文章及六张现有图片排入同一份报纸，保存拼接后的全部页面。
+    将指定范围的完整文章和现有图片排入同一份报纸，保存拼接后的全部页面。
 
     参数：
-        publication_material: fixture 提供的三篇文章、图片路径和 PIL 图片列表。
-            按 text1、text2、text3 的顺序排版，每篇使用列表中连续的两张图片。
-        beam_width: 排版搜索宽度，分别使用 64、128、256。
+        publication_material: fixture 提供的全部文章、图片路径和 PIL 图片列表。
+        case: 搜索配置的名称，用作输出目录名称。
+        search: 使用 beam 束搜索或 exact 精确搜索。
+        beam_width: 束搜索保留的搜索宽度，精确搜索忽略这个参数。
+        min_image_cells: 每张图片至少占用多少格，束搜索使用 1，精确搜索使用 1、2、3、4。
+        corner_policy: blank 优先使第一页左下角留白，largest 最大化该位置的空白矩形。
+        all_material: True 时使用全部文章和图片，按照文章编号顺序轮流分配图片，
+            每张图片使用一次。False 时使用 text1、text2、text3，每篇使用
+            按文件名排列的连续两张图片，共使用前六张图片。
 
     返回值：
         无返回值。实际调用 publish() 分配区域，再调用 compose_pages()
-        生成完整页面，保存到 tests/output_publish/compose/beam-<宽度>/page-<页码>.png。
+        生成完整页面，保存到 tests/output_publish/search-comparison/<配置>/page-<页码>.png。
         检查全部正文和图片进入排版、同页区域互不重叠、至少一页包含多篇文章，
         并将整页中每个区域的像素与对应文章单独生成的图片逐一比较。
         检查页面为 2480×3508 像素，保存的 PNG 包含 300 DPI，重新读取后
-        像素内容完整保留。终端打印文章位置及输出路径，再次运行覆盖同名图片。
+        像素内容完整保留。检查图片达到最小格子数，精确搜索报告 optimal=True，
+        并检查其目标值与实际页数、文章区域面积和第一页空白矩形一致。
+        metrics.json 保存配置、素材来源、搜索耗时、页数、文章区域和图片面积。
+        终端打印文章位置及输出路径，再次运行覆盖同名图片及数据文件。
     """
     articles, paths, source_images = publication_material
     inputs = []
-    for index, name in enumerate(("text1", "text2", "text3")):
-        start = index * 2
+    names = list(articles) if all_material else ["text1", "text2", "text3"]
+    for index, name in enumerate(names):
+        indices = (list(range(index, len(paths), len(names))) if all_material
+                   else [index * 2, index * 2 + 1])
         inputs.append(articles[name].model_copy(update={
-            "image": source_images[start:start + 2],
-            "image_url": [path.as_uri() for path in paths[start:start + 2]],
+            "image": [source_images[position] for position in indices],
+            "image_url": [paths[position].as_uri() for position in indices],
         }))
+    if all_material:
+        assert len(inputs) == len(articles)
+        assert sorted(url for article in inputs for url in article.image_url) == sorted(
+            path.as_uri() for path in paths
+        )
 
     settings = NewspaperGridLayout(
         W=100,
@@ -281,9 +323,20 @@ def test_compose_pages_saves_png(publication_material, beam_width):
         body_font_size=32,
         title_font_size=52,
         beam_width=beam_width,
+        search=search,
+        min_image_cells=min_image_cells,
+        corner_policy=corner_policy,
     )
-    print(f"开始排版三篇完整文章，每篇附带两张图片；beam_width={beam_width}。", flush=True)
-    layouts = publish(inputs, settings)
+    print(
+        f"开始排版 {len(inputs)} 篇完整文章，"
+        f"共 {sum(len(article.image) for article in inputs)} 张图片；配置：{case}。",
+        flush=True,
+    )
+    search_stats = {}
+    started = perf_counter()
+    layouts = publish(inputs, settings, search_stats=search_stats)
+    publish_seconds = perf_counter() - started
+    print(f"搜索完成：{case}；publish 耗时：{publish_seconds:.3f} 秒。", flush=True)
     pages = compose_pages(layouts)
     try:
         assert len(layouts) == len(inputs)
@@ -293,6 +346,7 @@ def test_compose_pages_saves_png(publication_material, beam_width):
         occupied = [set() for _ in pages]
         page_articles = [set() for _ in pages]
         top = (3508 - 6 * PX_PER_GRID) // 2
+        article_details = []
 
         # 使用文章单独生成的区域图片核对整页中的对应区域，检查拼接位置和内容。
         for article_index, (article, layout) in enumerate(zip(inputs, layouts), start=1):
@@ -303,7 +357,21 @@ def test_compose_pages_saves_png(publication_material, beam_width):
             assert [line for plan in layout.plans for line, _, _ in plan.text] == list(
                 range(len(layout.prepared.lines))
             )
-            assert [index for plan in layout.plans for index, *_ in plan.images] == [0, 1]
+            assert [index for plan in layout.plans for index, *_ in plan.images] == list(
+                range(len(article.image))
+            )
+            picture_cells = [width * height for plan in layout.plans
+                             for _, _, _, width, height in plan.images]
+            assert len(picture_cells) == len(article.image)
+            assert all(cells >= min_image_cells for cells in picture_cells)
+            article_details.append({
+                "title": article.title,
+                "source": article.url,
+                "images": article.image_url,
+                "regions": layout.size,
+                "locations": layout.locations,
+                "picture_cells": picture_cells,
+            })
             print(f"文章 {article_index}：{article.title}；区域：{layout.size}")
             regions = layout.produce_image()
             try:
@@ -338,7 +406,23 @@ def test_compose_pages_saves_png(publication_material, beam_width):
                     region.close()
 
         assert any(len(article_indices) >= 2 for article_indices in page_articles)
-        directory = ROOT / f"tests/output_publish/compose/beam-{beam_width}"
+        # 枚举第一页包含左下角格子的矩形，计算其中最大的完整空白矩形。
+        corner_cells = 0
+        for width in range(1, 6):
+            for height in range(1, 7):
+                cells = {(row, column) for row in range(7 - height, 7)
+                         for column in range(1, width + 1)}
+                if occupied[0].isdisjoint(cells):
+                    corner_cells = max(corner_cells, width * height)
+        allocated_cells = sum(len(cells) for cells in occupied)
+        if search == "exact":
+            assert search_stats["optimal"] is True
+            corner_penalty = (30 - corner_cells if corner_policy == "largest"
+                              else int(corner_cells == 0))
+            assert tuple(search_stats["objective"]) == (
+                len(pages), allocated_cells, corner_penalty
+            )
+        directory = ROOT / f"tests/output_publish/search-comparison/{case}"
         directory.mkdir(parents=True, exist_ok=True)
         for page_number, page in enumerate(pages, start=1):
             assert isinstance(page, ImageType)
@@ -357,6 +441,27 @@ def test_compose_pages_saves_png(publication_material, beam_width):
                 f"完整页面：{path.relative_to(ROOT)}；像素尺寸：{page.size}；"
                 f"文章序号：{sorted(page_articles[page_number - 1])}"
             )
+        metrics = {
+            "case": case,
+            "article_count": len(inputs),
+            "image_count": sum(len(article.image) for article in inputs),
+            "config": settings.model_dump(),
+            "publish_seconds": publish_seconds,
+            "page_count": len(pages),
+            "allocated_cells": allocated_cells,
+            "unused_cells": 30 * len(pages) - allocated_cells,
+            "first_page_corner_cells": corner_cells,
+            "search_stats": search_stats,
+            "articles": article_details,
+        }
+        (directory / "metrics.json").write_text(
+            json.dumps(metrics, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print(
+            f"搜索结果：{case}；页数：{len(pages)}；文章区域：{allocated_cells} 格；"
+            f"第一页左下角空白矩形：{corner_cells} 格；"
+            f"搜索耗时：{search_stats['seconds']:.3f} 秒。"
+        )
     finally:
         for page in pages:
             page.close()

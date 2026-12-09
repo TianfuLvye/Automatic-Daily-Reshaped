@@ -1,12 +1,15 @@
 
 """Public API for the image-aware newspaper layout."""
 from math import sqrt
+from typing import Literal
+from functools import lru_cache
+from time import perf_counter
 from PIL import Image, ImageFont
 from PIL.Image import Image as ImageType
 from pydantic import BaseModel, Field
 from .utils import Article
 from .utils.article_layout import PreparedArticle, PX
-from .utils.layout import solve, solve_articles
+from .utils.layout import solve, solve_articles, solve_articles_exact
 
 PX_PER_GRID = PX
 
@@ -17,6 +20,11 @@ class NewspaperGridLayout(BaseModel):
     body_font_size: int | None = Field(default=None, gt=0)
     title_font_size: int | None = Field(default=None, gt=0)
     beam_width: int = Field(default=32, gt=0)
+    search: Literal["beam", "exact"] = "beam"
+    min_image_cells: int = Field(default=1, ge=1, le=9)
+    corner_policy: Literal["blank", "largest", "none"] = "blank"
+    quality_budget: int | None = Field(default=50000, ge=0)
+    max_states: int | None = Field(default=None, gt=0)
 
 class SingleNewsLayout:
     def __init__(self, data: Article, size, *, prepared=None, plans=(), locations=()):
@@ -58,8 +66,15 @@ def prepare(content, config):
 
 def create_article_layout(content, output_size, config=None):
     """Layout into explicitly supplied regions; dimensions are in grid units."""
-    p = prepare(content,config or NewspaperGridLayout())
+    config = config or NewspaperGridLayout()
+    p = prepare(content,config)
     from .utils.article_layout import ArticleState
+    if config.search == "exact":
+        from .utils.exact_layout import Local
+        local = Local(p, config.min_image_cells)
+    elif config.min_image_cells != 1:
+        raise ValueError("min_image_cells > 1 requires search='exact'")
+    @lru_cache(maxsize=None)
     def search(k,state):
         if k==len(output_size):
             return () if p.done(state) else None
@@ -68,9 +83,16 @@ def create_article_layout(content, output_size, config=None):
             raise ValueError("Region size must be in grid units (width 1–5, height 1–6).")
         if p.done(state):
             return ()
-        for plan in sorted(p.region(state,w,h),key=lambda x:(x.end.image_offset,x.end.text_offset),reverse=True):
-            tail=search(k+1,plan.end)
+        candidates = (local.for_shape(state,w,h) if config.search == "exact"
+                      else p.region(state,w,h))
+        for candidate in sorted(candidates,key=lambda x:(x.end.image_offset,x.end.text_offset),reverse=True):
+            tail=search(k+1,candidate.end)
             if tail is not None:
+                if config.search == "exact":
+                    plan=local.render_plan(state,candidate,config.quality_budget,
+                        {"quality_nodes":0,"quality_limited_regions":0})
+                else:
+                    plan=candidate
                 return (plan,)+tail
         return None
     plans=search(0,ArticleState())
@@ -78,10 +100,23 @@ def create_article_layout(content, output_size, config=None):
         raise ValueError("The supplied regions cannot fit all content.")
     return SingleNewsLayout(content,[(p.width,p.height) for p in plans],prepared=p,plans=plans)
 
-def publish(datus: list[Article], newspaperGridLayout: NewspaperGridLayout):
+def publish(datus: list[Article], newspaperGridLayout: NewspaperGridLayout, *, search_stats=None):
     """Return one SingleNewsLayout per input article, preserving input order."""
     prepared=[prepare(a,newspaperGridLayout) for a in datus]
-    pages=solve_articles(prepared,beam_width=newspaperGridLayout.beam_width)
+    config = newspaperGridLayout
+    if config.search == "exact":
+        pages=solve_articles_exact(
+            prepared,min_image_cells=config.min_image_cells,
+            corner_policy=config.corner_policy,quality_budget=config.quality_budget,
+            max_states=config.max_states,stats=search_stats,
+        )
+    else:
+        if config.min_image_cells != 1 or config.corner_policy != "blank":
+            raise ValueError("Custom picture/corner constraints require search='exact'")
+        t=perf_counter()
+        pages=solve_articles(prepared,beam_width=config.beam_width)
+        if search_stats is not None:
+            search_stats.update(optimal=False,seconds=perf_counter()-t)
     plans=[[] for _ in datus]
     locations=[[] for _ in datus]
     for page_index,page in enumerate(pages):
