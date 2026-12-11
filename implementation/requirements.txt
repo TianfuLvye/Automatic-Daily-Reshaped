@@ -9,3 +9,10 @@ langchain-openai
 markdown-it-py
 weasyprint
 pypdfium2
+feedparser
+httpx
+trafilatura
+pyyaml
+beautifulsoup4
+markdownify
+requests

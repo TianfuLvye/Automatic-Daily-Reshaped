@@ -1,0 +1,61 @@
+
+sources:
+  # ==================== 社交媒体 ====================
+
+#   - name: B站关注动态
+#     url: http://localhost:1200/bilibili/followings/dynamic/123456
+#     fulltext: true
+# 
+#   - name: B站指定UP主投稿
+#     url: http://localhost:1200/bilibili/user/video/123456
+#     fulltext: true
+# 
+#   - name: 微博指定博主
+#     url: http://localhost:1200/weibo/user/123456
+#     fulltext: true
+# 
+#   - name: 微博热搜
+#     url: http://localhost:1200/weibo/search/hot
+#     fulltext: false
+# 
+#   - name: 小红书指定博主
+#     url: http://localhost:1200/xiaohongshu/user/USER_ID/notes
+#     fulltext: true
+# 
+#   - name: 知乎指定用户动态
+#     url: http://localhost:1200/zhihu/people/activities/USER_ID
+#     fulltext: true
+# 
+#   - name: 知乎日报
+#     url: http://localhost:1200/zhihu/daily
+#     fulltext: true
+
+  # ==================== 新闻媒体 ====================
+
+  - name: BBC国际新闻
+    url: https://feeds.bbci.co.uk/news/world/rss.xml
+    fulltext: false
+
+  - name: 纽约时报
+    url: https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
+    fulltext: false
+
+  # ==================== 科技资讯 ====================
+
+  - name: Hacker News
+    url: https://news.ycombinator.com/rss
+    fulltext: false
+
+  - name: 少数派
+    url: https://sspai.com/feed
+    fulltext: false
+
+  # ==================== 学术论文 ====================
+
+  - name: arXiv人工智能
+    url: https://export.arxiv.org/rss/cs.AI
+    fulltext: true
+
+  - name: arXiv机器学习
+    url: https://export.arxiv.org/rss/cs.LG
+    fulltext: true

@@ -5,7 +5,7 @@ from langchain.chat_models import init_chat_model
 from langchain_openai import OpenAIEmbeddings
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from typing import List, Optional, TypedDict
+from typing import List, Optional, TypedDict, TypeAlias
 from typing_extensions import Literal
 from datetime import datetime
 from PIL.Image import Image as ImageType
@@ -26,6 +26,16 @@ embedding = OpenAIEmbeddings(
     encoding_format="float",
 )
 
+ArticleType: TypeAlias = Literal[
+    "散文",
+    "小说",
+    "金融新闻",
+    "科技新闻",
+    "时政报道",
+    "视频STT",
+    "简讯",
+    "其他",
+]
 
 class Article(BaseModel):
     """
@@ -42,7 +52,7 @@ class Article(BaseModel):
     url: str = Field(description="文章链接")
     author: str = Field(description="文章作者")
     published_time: datetime = Field(description="文章发布时间")
-    article_type: Literal['散文', '小说', '金融新闻', '科技新闻', '时政报道', '视频STT', '简讯', '其他'] = Field(description="文章类型")
+    article_type: ArticleType = Field(description="文章类型")
     image_url: Optional[list[str]] = Field(description="文章的图片链接", default=None)
     image: Optional[list[ImageType]] = Field(description="文章的图片", default=None)
     image_types: Optional[list[Literal["photo", "chart"]]] = Field(
